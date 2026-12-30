@@ -6,14 +6,13 @@
 	Единый конфиг для 2.5D-игры "Dart Alley":
 	- Геометрия арены и камеры
 	- Физика параболического броска
-	- Типы блоков (Normal, Armored, Explosive, Jackpot)
-	- Типы дротиков для магазина (5 слотов)
-	- Конфигурация режимов Trials (Score Trial, Boss Trial)
-	- Генератор волн/уровней
+	- Типы блоков (глубокие приятные цвета, БЕЗ больших Neon-поверхностей)
+	- Магазин дротиков (включая "Сильный дротик" за 100 монет с уроном 2 HP)
+	- Режимы Trials и генератор волн
 ]]
 
 export type BlockTypeId = "Normal" | "Armored" | "Explosive" | "Jackpot"
-export type DartTypeId = "Basic" | "Triple" | "Piercing" | "Explosive" | "Ricochet"
+export type DartTypeId = "Basic" | "Strong" | "Triple" | "Piercing" | "Explosive" | "Ricochet"
 export type GameMode = "Normal" | "ScoreTrial" | "BossTrial"
 
 export type BlockTypeSpec = {
@@ -34,9 +33,12 @@ export type DartTypeSpec = {
 	Slot: number,
 	Name: string,
 	ShortTag: string,
+	Damage: number,
 	Price: number,
+	BodyColor: Color3,
 	Color: Color3,
 	TrailColor: Color3,
+	Scale: number,
 	Description: string,
 }
 
@@ -48,15 +50,11 @@ export type WaveSlot = {
 
 local DartAlleyConfig = {}
 
--- Плоскость 2.5D-игры
 DartAlleyConfig.PLAY_PLANE_Z = 0
-
--- Параметры фиксированной 2.5D-камеры
 DartAlleyConfig.CAMERA_POSITION = Vector3.new(0, 12.6, 44)
 DartAlleyConfig.CAMERA_LOOK_AT = Vector3.new(0, 11.2, 0)
 DartAlleyConfig.CAMERA_FOV = 46
 
--- Ключевые координаты арены (Workspace.GameArena)
 DartAlleyConfig.FLOOR_Y = 0
 DartAlleyConfig.CEILING_Y = 27.5
 DartAlleyConfig.PLAYER_STAND_POS = Vector3.new(-23.5, 3.5, 0)
@@ -66,9 +64,8 @@ DartAlleyConfig.GEAR_RADIUS = 4.8
 DartAlleyConfig.TOWER_X = 21.5
 DartAlleyConfig.TOWER_WIDTH = 5.6
 DartAlleyConfig.TOWER_DEPTH = 5.6
-DartAlleyConfig.BULLSEYE_RADIUS = 0.95 -- радиус попадания в "яблочко" (крит x2)
+DartAlleyConfig.BULLSEYE_RADIUS = 0.9
 
--- Физика снаряда и прицеливания
 DartAlleyConfig.GRAVITY = 68
 DartAlleyConfig.MIN_LAUNCH_SPEED = 24
 DartAlleyConfig.MAX_LAUNCH_SPEED = 86
@@ -77,19 +74,17 @@ DartAlleyConfig.THROW_COOLDOWN = 0.32
 DartAlleyConfig.MAX_FLIGHT_TIME = 4.8
 DartAlleyConfig.GEAR_BOUNCE_RESTITUTION = 0.52
 
--- Чувствительность и мёртвая зона прицеливания
 DartAlleyConfig.DEFAULT_SENSITIVITY = 1.0
 DartAlleyConfig.MIN_SENSITIVITY = 0.3
 DartAlleyConfig.MAX_SENSITIVITY = 2.0
 DartAlleyConfig.AIM_DEADZONE_PX = 14
 DartAlleyConfig.AIM_SMOOTHING = 18
 
--- Превью траектории (неоновые фиолетовые точки)
+-- Маленькие точки траектории (разрешённый аккуратный Neon)
 DartAlleyConfig.PREVIEW_DOT_COUNT = 26
 DartAlleyConfig.PREVIEW_TIME_STEP = 0.052
-DartAlleyConfig.PREVIEW_COLOR = Color3.fromRGB(192, 72, 255)
+DartAlleyConfig.PREVIEW_COLOR = Color3.fromRGB(176, 86, 238)
 
--- Монеты на полу
 DartAlleyConfig.FLOOR_COIN_POSITIONS = {
 	Vector3.new(-11, 1.55, 0),
 	Vector3.new(-6, 1.55, 0),
@@ -98,21 +93,19 @@ DartAlleyConfig.FLOOR_COIN_POSITIONS = {
 	Vector3.new(9, 1.55, 0),
 }
 DartAlleyConfig.FLOOR_COIN_REWARD = 15
-
--- Комбо
 DartAlleyConfig.MAX_COMBO_MULTIPLIER = 5
 
--- Конфиг особых и обычных блоков башни
+-- Глубокие, приятные матовые и металлические материалы (БЕЗ больших Neon-блоков!)
 DartAlleyConfig.BLOCK_TYPES = {
 	Normal = {
 		Id = "Normal",
 		DisplayName = "Мишень",
 		MaxHp = 1,
 		BaseCoins = 15,
-		Color = Color3.fromRGB(46, 204, 128),
-		RingColor = Color3.fromRGB(238, 245, 255),
-		AccentColor = Color3.fromRGB(80, 255, 175),
-		DamagedColor = Color3.fromRGB(32, 130, 82),
+		Color = Color3.fromRGB(36, 128, 86),
+		RingColor = Color3.fromRGB(224, 232, 240),
+		AccentColor = Color3.fromRGB(68, 195, 134),
+		DamagedColor = Color3.fromRGB(26, 88, 58),
 		Material = Enum.Material.SmoothPlastic,
 	},
 	Armored = {
@@ -120,10 +113,10 @@ DartAlleyConfig.BLOCK_TYPES = {
 		DisplayName = "Броня",
 		MaxHp = 3,
 		BaseCoins = 40,
-		Color = Color3.fromRGB(78, 92, 118),
-		RingColor = Color3.fromRGB(175, 195, 224),
-		AccentColor = Color3.fromRGB(95, 185, 255),
-		DamagedColor = Color3.fromRGB(48, 56, 72),
+		Color = Color3.fromRGB(64, 76, 98),
+		RingColor = Color3.fromRGB(172, 190, 214),
+		AccentColor = Color3.fromRGB(92, 160, 224),
+		DamagedColor = Color3.fromRGB(40, 46, 62),
 		Material = Enum.Material.Metal,
 	},
 	Explosive = {
@@ -131,11 +124,11 @@ DartAlleyConfig.BLOCK_TYPES = {
 		DisplayName = "Взрывной",
 		MaxHp = 1,
 		BaseCoins = 30,
-		Color = Color3.fromRGB(236, 48, 68),
-		RingColor = Color3.fromRGB(255, 196, 66),
-		AccentColor = Color3.fromRGB(255, 72, 92),
-		DamagedColor = Color3.fromRGB(150, 24, 38),
-		Material = Enum.Material.Neon,
+		Color = Color3.fromRGB(168, 38, 52),
+		RingColor = Color3.fromRGB(242, 188, 72),
+		AccentColor = Color3.fromRGB(224, 68, 76),
+		DamagedColor = Color3.fromRGB(110, 24, 34),
+		Material = Enum.Material.SmoothPlastic,
 		ExplosiveRadius = 1,
 	},
 	Jackpot = {
@@ -143,70 +136,97 @@ DartAlleyConfig.BLOCK_TYPES = {
 		DisplayName = "Джекпот x5",
 		MaxHp = 1,
 		BaseCoins = 75,
-		Color = Color3.fromRGB(255, 202, 36),
-		RingColor = Color3.fromRGB(255, 250, 210),
-		AccentColor = Color3.fromRGB(255, 230, 95),
-		DamagedColor = Color3.fromRGB(190, 140, 18),
-		Material = Enum.Material.Neon,
+		Color = Color3.fromRGB(196, 148, 38),
+		RingColor = Color3.fromRGB(248, 236, 190),
+		AccentColor = Color3.fromRGB(238, 192, 68),
+		DamagedColor = Color3.fromRGB(138, 102, 24),
+		Material = Enum.Material.Metal,
 	},
 } :: { [BlockTypeId]: BlockTypeSpec }
 
--- Магазин дротиков (5 слотов)
-DartAlleyConfig.DART_ORDER = { "Basic", "Triple", "Piercing", "Explosive", "Ricochet" } :: { DartTypeId }
+-- Магазин дротиков: Обычный (1 HP), Сильный (100 монет, 2 HP) и особые дротики
+DartAlleyConfig.DART_ORDER = { "Basic", "Strong", "Triple", "Piercing", "Explosive", "Ricochet" } :: { DartTypeId }
 DartAlleyConfig.DART_TYPES = {
 	Basic = {
 		Id = "Basic",
 		Slot = 1,
-		Name = "Обычный",
-		ShortTag = "1x",
+		Name = "Обычный дротик",
+		ShortTag = "1 HP",
+		Damage = 1,
 		Price = 0,
-		Color = Color3.fromRGB(205, 85, 255),
-		TrailColor = Color3.fromRGB(185, 72, 255),
-		Description = "Классический точный дротик",
+		BodyColor = Color3.fromRGB(186, 196, 212),
+		Color = Color3.fromRGB(168, 92, 235),
+		TrailColor = Color3.fromRGB(158, 82, 224),
+		Scale = 1.0,
+		Description = "Классический точный дротик • Урон: 1 HP",
+	},
+	Strong = {
+		Id = "Strong",
+		Slot = 2,
+		Name = "Сильный дротик",
+		ShortTag = "2 HP",
+		Damage = 2,
+		Price = 100,
+		BodyColor = Color3.fromRGB(28, 26, 32),
+		Color = Color3.fromRGB(236, 178, 42),
+		TrailColor = Color3.fromRGB(240, 96, 42),
+		Scale = 1.28,
+		Description = "Тяжёлый чёрно-золотой дротик • Урон: 2 HP",
 	},
 	Triple = {
 		Id = "Triple",
-		Slot = 2,
+		Slot = 3,
 		Name = "Тройной",
 		ShortTag = "3x",
-		Price = 120,
-		Color = Color3.fromRGB(64, 212, 255),
-		TrailColor = Color3.fromRGB(64, 212, 255),
-		Description = "Выпускает 3 дротика веером",
+		Damage = 1,
+		Price = 180,
+		BodyColor = Color3.fromRGB(160, 198, 220),
+		Color = Color3.fromRGB(64, 188, 228),
+		TrailColor = Color3.fromRGB(64, 188, 228),
+		Scale = 0.95,
+		Description = "Выпускает 3 дротика веером • Урон: 1 HP",
 	},
 	Piercing = {
 		Id = "Piercing",
-		Slot = 3,
+		Slot = 4,
 		Name = "Пробивной",
 		ShortTag = ">>",
-		Price = 250,
-		Color = Color3.fromRGB(85, 255, 148),
-		TrailColor = Color3.fromRGB(85, 255, 148),
-		Description = "Пробивает первый блок насквозь",
+		Damage = 1,
+		Price = 260,
+		BodyColor = Color3.fromRGB(142, 186, 162),
+		Color = Color3.fromRGB(72, 214, 134),
+		TrailColor = Color3.fromRGB(72, 214, 134),
+		Scale = 1.05,
+		Description = "Проходит сквозь первый блок • Урон: 1 HP",
 	},
 	Explosive = {
 		Id = "Explosive",
-		Slot = 4,
+		Slot = 5,
 		Name = "Взрывной",
 		ShortTag = "TNT",
+		Damage = 1,
 		Price = 400,
-		Color = Color3.fromRGB(255, 82, 72),
-		TrailColor = Color3.fromRGB(255, 128, 48),
-		Description = "Наносит урон по области",
+		BodyColor = Color3.fromRGB(58, 32, 36),
+		Color = Color3.fromRGB(224, 72, 62),
+		TrailColor = Color3.fromRGB(235, 118, 48),
+		Scale = 1.12,
+		Description = "Взрывает соседние блоки • Урон: 1 HP + AoE",
 	},
 	Ricochet = {
 		Id = "Ricochet",
-		Slot = 5,
+		Slot = 6,
 		Name = "Рикошет",
 		ShortTag = "2x",
+		Damage = 1,
 		Price = 550,
-		Color = Color3.fromRGB(255, 214, 58),
-		TrailColor = Color3.fromRGB(255, 224, 96),
-		Description = "Отскакивает до 2 раз",
+		BodyColor = Color3.fromRGB(190, 172, 112),
+		Color = Color3.fromRGB(235, 198, 66),
+		TrailColor = Color3.fromRGB(235, 198, 66),
+		Scale = 1.0,
+		Description = "Отскакивает до 2 раз • Урон: 1 HP",
 	},
 } :: { [DartTypeId]: DartTypeSpec }
 
--- Конфиг испытаний (Trials)
 DartAlleyConfig.TRIALS = {
 	ScoreTrial = {
 		Title = "Score Trial",
@@ -224,7 +244,6 @@ DartAlleyConfig.TRIALS = {
 	},
 }
 
--- Генерация состава башни для уровня (волны)
 function DartAlleyConfig.GetWaveLayout(level: number): { WaveSlot }
 	local clampedLevel = math.max(1, level)
 	local segmentCount = math.clamp(5 + math.floor((clampedLevel - 1) / 2), 5, 7)
@@ -254,26 +273,23 @@ function DartAlleyConfig.GetWaveLayout(level: number): { WaveSlot }
 	return slots
 end
 
--- Параметры движения шестерёнки в зависимости от уровня
 function DartAlleyConfig.GetGearMotion(level: number, mode: GameMode): (number, number, number)
 	if mode == "BossTrial" then
-		return 2.4, 3.6, 1.5 -- скорость вращения, амплитуда Y, частота Y
+		return 2.2, 3.4, 1.4
 	elseif mode == "ScoreTrial" then
-		return 1.85, 2.2, 1.15
+		return 1.75, 2.0, 1.1
 	end
-	local rotSpeed = math.min(1.45 + (level - 1) * 0.25, 3.4)
-	local moveAmp = if level >= 2 then math.min(1.5 + (level - 2) * 0.7, 4.2) else 0
-	local moveFreq = math.min(0.9 + (level - 1) * 0.16, 2.0)
+	local rotSpeed = math.min(1.4 + (level - 1) * 0.24, 3.2)
+	local moveAmp = if level >= 2 then math.min(1.4 + (level - 2) * 0.7, 4.0) else 0
+	local moveFreq = math.min(0.9 + (level - 1) * 0.15, 1.9)
 	return rotSpeed, moveAmp, moveFreq
 end
 
--- Вычисляет точку параболической траектории в момент времени t
 function DartAlleyConfig.SampleTrajectory(origin: Vector3, velocity: Vector3, t: number): Vector3
 	local g = Vector3.new(0, -DartAlleyConfig.GRAVITY, 0)
 	return origin + velocity * t + 0.5 * g * (t * t)
 end
 
--- Ограничивает вектор скорости в плоскости Z = 0
 function DartAlleyConfig.ClampLaunchVelocity(rawVelocity: Vector3): Vector3
 	local planar = Vector3.new(rawVelocity.X, rawVelocity.Y, 0)
 	local mag = planar.Magnitude
@@ -284,7 +300,6 @@ function DartAlleyConfig.ClampLaunchVelocity(rawVelocity: Vector3): Vector3
 	return planar.Unit * clampedMag
 end
 
--- Поворот 2D-вектора скорости в плоскости XY на угол в градусах
 function DartAlleyConfig.RotatePlanar(velocity: Vector3, angleDeg: number): Vector3
 	local rad = math.rad(angleDeg)
 	local c = math.cos(rad)
