@@ -4,10 +4,10 @@
 	Путь в Roblox Studio: ReplicatedStorage/SoundManager
 
 	Клиентский менеджер звуков для "Dart Alley":
-	- Единая таблица CONFIG.Sounds с рабочими бесплатными ассетами из Creator Store
-	  (ProSoundEffects / APMOfficial — легко заменить на свои SoundId).
-	- Повышение PlaybackSpeed (+0.08 за уровень комбо) при серии попаданий.
-	- Поддержка Mute и общей громкости (MasterVolume 0..1).
+	- Единая таблица CONFIG.Sounds с рабочими бесплатными SFX.
+	- Отдельный глубокий звук StrongHit для Сильного дротика (2 HP).
+	- Повышение PlaybackSpeed (+0.08 за уровень комбо) при попаданиях.
+	- Управление Mute и громкостью (MasterVolume 0..1).
 ]]
 
 local SoundService = game:GetService("SoundService")
@@ -25,50 +25,59 @@ local CONFIG = {
 	ComboPitchStep = 0.08,
 	MaxComboPitchSteps = 8,
 
-	-- Все SoundId вынесены в одну таблицу (официальные бесплатные SFX из Creator Store)
 	Sounds = {
 		AimTick = {
-			SoundId = "rbxassetid://9113263454", -- ProSoundEffects Pop (короткий тихий щелчок)
-			Volume = 0.16,
+			SoundId = "rbxassetid://9113263454",
+			Volume = 0.14,
 			PlaybackSpeed = 2.0,
 		},
 		ThrowWhoosh = {
-			SoundId = "rbxassetid://9119467553", -- ProSoundEffects Whoosh
-			Volume = 0.42,
+			SoundId = "rbxassetid://9119467553",
+			Volume = 0.4,
 			PlaybackSpeed = 1.45,
 		},
+		StrongThrow = {
+			SoundId = "rbxassetid://9119467553",
+			Volume = 0.52,
+			PlaybackSpeed = 0.95, -- более тяжёлый глубокий свист Сильного дротика
+		},
 		TargetHit = {
-			SoundId = "rbxassetid://9113263454", -- ProSoundEffects Pop Hit
+			SoundId = "rbxassetid://9113263454",
 			Volume = 0.55,
 			PlaybackSpeed = 1.05,
 		},
+		StrongHit = {
+			SoundId = "rbxassetid://9116524438", -- мощный глубокий удар Сильного дротика
+			Volume = 0.62,
+			PlaybackSpeed = 0.92,
+		},
 		BullseyeCrit = {
-			SoundId = "rbxassetid://9047227065", -- APMOfficial Bright Hit
+			SoundId = "rbxassetid://9047227065",
 			Volume = 0.65,
 			PlaybackSpeed = 1.3,
 		},
 		GearClang = {
-			SoundId = "rbxassetid://9119072660", -- ProSoundEffects Metal Clang
-			Volume = 0.58,
+			SoundId = "rbxassetid://9119072660",
+			Volume = 0.55,
 			PlaybackSpeed = 1.15,
 		},
 		Explosion = {
-			SoundId = "rbxassetid://9116524438", -- ProSoundEffects Heavy Impact
+			SoundId = "rbxassetid://9116524438",
 			Volume = 0.72,
 			PlaybackSpeed = 0.72,
 		},
 		CoinPickup = {
-			SoundId = "rbxassetid://9047227058", -- APMOfficial Bright Pop
+			SoundId = "rbxassetid://9047227058",
 			Volume = 0.5,
 			PlaybackSpeed = 1.4,
 		},
 		UiClick = {
-			SoundId = "rbxassetid://9113263454", -- Короткий клик UI
-			Volume = 0.28,
+			SoundId = "rbxassetid://9113263454",
+			Volume = 0.25,
 			PlaybackSpeed = 1.75,
 		},
 		LevelComplete = {
-			SoundId = "rbxassetid://1839881844", -- APMOfficial Victory Fanfare Sting
+			SoundId = "rbxassetid://1839881844",
 			Volume = 0.65,
 			PlaybackSpeed = 1.0,
 		},
@@ -104,7 +113,6 @@ function SoundManager.SetMasterVolume(volume: number)
 	masterVolume = math.clamp(volume, 0, 1)
 end
 
--- Проигрывает звук по имени из CONFIG.Sounds
 function SoundManager.Play(soundName: string, pitchOffset: number?, volumeScale: number?)
 	if isMuted or masterVolume <= 0.001 then
 		return
@@ -132,9 +140,11 @@ function SoundManager.Play(soundName: string, pitchOffset: number?, volumeScale:
 	Debris:AddItem(sound, 4.0)
 end
 
--- Проигрывает звук попадания по мишени с ростом тона от комбо (+0.08 за уровень)
-function SoundManager.PlayTargetHit(comboLevel: number)
+function SoundManager.PlayTargetHit(comboLevel: number, isStrongDart: boolean?)
 	local steps = math.clamp(comboLevel - 1, 0, CONFIG.MaxComboPitchSteps)
+	if isStrongDart then
+		SoundManager.Play("StrongHit", steps * 0.05)
+	end
 	SoundManager.Play("TargetHit", steps * CONFIG.ComboPitchStep)
 end
 
