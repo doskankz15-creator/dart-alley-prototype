@@ -4,13 +4,11 @@
 	Путь в Roblox Studio: StarterPlayer/StarterPlayerScripts/DartAlleyClient
 
 	Клиентская логика 2.5D-игры "Dart Alley":
-	- Фиксированная 2.5D-камера с micro camera shake при попаданиях/взрывах.
-	- Плавное прицеливание (ЛКМ / Touch) со сглаживанием, мёртвой зоной (deadzone),
-	  индикатором силы броска и дугой из 26 неоновых фиолетовых точек.
-	- Панель настроек: слайдер чувствительности (0.3x - 2.0x), Mute и громкость звука.
-	- Звуки через ReplicatedStorage/SoundManager (включая рост тона от комбо).
-	- Верхний HUD: 5 слотов магазина дротиков, 2 карточки Trials (Score & Boss),
-	  индикатор уровня, комбо x2..x5, счётчик монет, всплывающие цифры урона/крита.
+	- Плавное прицеливание (ЛКМ / Touch) со сглаживанием, deadzone, индикатором силы и дугой.
+	- Красивый тёмно-золотой магазин (кнопка "Магазин" открывает/закрывает окно; при открытом
+	  магазине клики по UI не запускают бросок!).
+	- Обычный дротик (1 HP) и Сильный дротик (100 монет, 2 HP) + особые дротики.
+	- Всплывающий урон (-2 HP! / CRIT!), глубокий звук StrongHit, настройки чувствительности и звука.
 ]]
 
 local Players = game:GetService("Players")
@@ -42,10 +40,11 @@ local currentMode: Config.GameMode = "Normal"
 local currentLevel = 1
 local currentCoins = 0
 local currentCombo = 0
+local isShopOpen = false
 
 -- Состояние прицеливания
 local isPointerDown = false
-local isAimActive = false -- становится true только после выхода из мёртвой зоны (deadzone)
+local isAimActive = false
 local pointerStartPos = Vector2.zero
 local activeTouchInput: InputObject? = nil
 local targetAimVelocity = Vector3.new(Config.MIN_LAUNCH_SPEED, 16, 0)
@@ -53,7 +52,7 @@ local smoothedAimVelocity = Vector3.new(Config.MIN_LAUNCH_SPEED, 16, 0)
 local lastPowerTickBucket = -1
 local hasThrownOnce = false
 
--- Тряска камеры (micro camera shake)
+-- Тряска камеры
 local shakeAmplitude = 0
 local shakeElapsed = 0
 
@@ -61,7 +60,6 @@ local function triggerCameraShake(amount: number)
 	shakeAmplitude = math.max(shakeAmplitude, amount)
 end
 
--- Точка вылета дротика в плоскости Z = 0
 local function getThrowOrigin(): Vector3
 	local character = player.Character
 	if character then
@@ -73,7 +71,6 @@ local function getThrowOrigin(): Vector3
 	return Config.PLAYER_STAND_POS + Config.THROW_ORIGIN_OFFSET
 end
 
--- Проекция экранных координат на плоскость Z = 0
 local function screenPosToPlayPlane(screenX: number, screenY: number, isViewportCoords: boolean): Vector3?
 	local camera = workspace.CurrentCamera
 	if not camera then
@@ -105,7 +102,6 @@ local function computeVelocityFromScreen(screenX: number, screenY: number, isVie
 	return Config.ClampLaunchVelocity(delta * (Config.POWER_DISTANCE_SCALE * throwSensitivity))
 end
 
--- Всплывающие цифры очков/крита в 3D через BillboardGui
 local function spawnFloatingPopup(worldPos: Vector3, text: string, color: Color3, isLarge: boolean)
 	local anchor = Instance.new("Part")
 	anchor.Name = "FloatingPopup"
@@ -117,7 +113,7 @@ local function spawnFloatingPopup(worldPos: Vector3, text: string, color: Color3
 	anchor.Parent = workspace
 
 	local bb = Instance.new("BillboardGui")
-	bb.Size = if isLarge then UDim2.fromOffset(170, 52) else UDim2.fromOffset(120, 38)
+	bb.Size = if isLarge then UDim2.fromOffset(180, 54) else UDim2.fromOffset(130, 38)
 	bb.AlwaysOnTop = true
 	bb.Parent = anchor
 
@@ -128,8 +124,8 @@ local function spawnFloatingPopup(worldPos: Vector3, text: string, color: Color3
 	label.TextScaled = true
 	label.Text = text
 	label.TextColor3 = color
-	label.TextStrokeColor3 = Color3.fromRGB(16, 14, 24)
-	label.TextStrokeTransparency = 0.1
+	label.TextStrokeColor3 = Color3.fromRGB(12, 12, 18)
+	label.TextStrokeTransparency = 0.08
 	label.Parent = bb
 
 	TweenService:Create(
@@ -151,7 +147,7 @@ local function spawnFloatingPopup(worldPos: Vector3, text: string, color: Color3
 	Debris:AddItem(anchor, 0.95)
 end
 
--- === ПРЕВЬЮ ТРАЕКТОРИИ (26 неоновых фиолетовых точек + индикатор силы) ===
+-- === ПРЕВЬЮ ТРАЕКТОРИИ (маленькие неоновые точки + индикатор силы) ===
 local previewFolder = Instance.new("Folder")
 previewFolder.Name = "DartTrajectoryPreview"
 previewFolder.Parent = workspace
@@ -159,7 +155,7 @@ previewFolder.Parent = workspace
 local previewDots: { Part } = {}
 for i = 1, Config.PREVIEW_DOT_COUNT do
 	local alpha = (i - 1) / math.max(1, Config.PREVIEW_DOT_COUNT - 1)
-	local sizeVal = 0.62 * (1 - alpha * 0.54)
+	local sizeVal = 0.48 * (1 - alpha * 0.52)
 
 	local dot = Instance.new("Part")
 	dot.Name = "Dot_" .. tostring(i)
@@ -176,7 +172,6 @@ for i = 1, Config.PREVIEW_DOT_COUNT do
 	table.insert(previewDots, dot)
 end
 
--- 3D-индикатор силы броска рядом с прицелом
 local powerAnchor = Instance.new("Part")
 powerAnchor.Name = "AimPowerIndicator"
 powerAnchor.Size = Vector3.new(0.2, 0.2, 0.2)
@@ -193,15 +188,15 @@ powerGui.Parent = powerAnchor
 
 local powerCard = Instance.new("Frame")
 powerCard.Size = UDim2.fromScale(1, 1)
-powerCard.BackgroundColor3 = Color3.fromRGB(20, 18, 34)
-powerCard.BackgroundTransparency = 0.18
+powerCard.BackgroundColor3 = Color3.fromRGB(18, 18, 28)
+powerCard.BackgroundTransparency = 0.16
 powerCard.Parent = powerGui
 local pCorner = Instance.new("UICorner")
 pCorner.CornerRadius = UDim.new(0, 8)
 pCorner.Parent = powerCard
 local pStroke = Instance.new("UIStroke")
-pStroke.Color = Color3.fromRGB(192, 72, 255)
-pStroke.Thickness = 1.8
+pStroke.Color = Color3.fromRGB(176, 86, 238)
+pStroke.Thickness = 1.6
 pStroke.Parent = powerCard
 
 local powerText = Instance.new("TextLabel")
@@ -209,14 +204,14 @@ powerText.Size = UDim2.new(1, 0, 0.62, 0)
 powerText.BackgroundTransparency = 1
 powerText.Font = Enum.Font.GothamBlack
 powerText.TextSize = 14
-powerText.TextColor3 = Color3.fromRGB(240, 225, 255)
+powerText.TextColor3 = Color3.fromRGB(238, 232, 248)
 powerText.Text = "50%"
 powerText.Parent = powerCard
 
 local powerBarBg = Instance.new("Frame")
 powerBarBg.Size = UDim2.new(1, -12, 0, 6)
 powerBarBg.Position = UDim2.new(0, 6, 1, -10)
-powerBarBg.BackgroundColor3 = Color3.fromRGB(42, 38, 62)
+powerBarBg.BackgroundColor3 = Color3.fromRGB(36, 36, 52)
 powerBarBg.BorderSizePixel = 0
 powerBarBg.Parent = powerCard
 local pbCorner = Instance.new("UICorner")
@@ -225,7 +220,7 @@ pbCorner.Parent = powerBarBg
 
 local powerBarFill = Instance.new("Frame")
 powerBarFill.Size = UDim2.fromScale(0.5, 1)
-powerBarFill.BackgroundColor3 = Color3.fromRGB(192, 72, 255)
+powerBarFill.BackgroundColor3 = Color3.fromRGB(176, 86, 238)
 powerBarFill.BorderSizePixel = 0
 powerBarFill.Parent = powerBarBg
 local pbfCorner = Instance.new("UICorner")
@@ -237,7 +232,7 @@ local function setPreviewVisible(visible: boolean)
 	for i, dot in ipairs(previewDots) do
 		if visible then
 			local alpha = (i - 1) / math.max(1, #previewDots - 1)
-			dot.Transparency = 0.06 + alpha * 0.56
+			dot.Transparency = 0.08 + alpha * 0.56
 		else
 			dot.Transparency = 1
 		end
@@ -251,7 +246,6 @@ local function updateTrajectoryPreview()
 		dot.Position = Config.SampleTrajectory(origin, smoothedAimVelocity, t)
 	end
 
-	-- Обновление индикатора силы рядом с точкой вылета
 	local speed = smoothedAimVelocity.Magnitude
 	local ratio = math.clamp(
 		(speed - Config.MIN_LAUNCH_SPEED) / math.max(1, Config.MAX_LAUNCH_SPEED - Config.MIN_LAUNCH_SPEED),
@@ -264,13 +258,12 @@ local function updateTrajectoryPreview()
 	powerBarFill.Size = UDim2.fromScale(math.max(0.05, ratio), 1)
 
 	local barColor = if ratio > 0.8
-		then Color3.fromRGB(255, 86, 86)
-		elseif ratio > 0.45 then Color3.fromRGB(255, 206, 62)
-		else Color3.fromRGB(188, 78, 255)
+		then Color3.fromRGB(235, 82, 72)
+		elseif ratio > 0.45 then Color3.fromRGB(236, 188, 56)
+		else Color3.fromRGB(176, 86, 238)
 	powerBarFill.BackgroundColor3 = barColor
 	pStroke.Color = barColor
 
-	-- Тихий щелчок при заметном изменении силы натяжения
 	local bucket = math.floor(ratio * 10)
 	if bucket ~= lastPowerTickBucket then
 		lastPowerTickBucket = bucket
@@ -278,8 +271,7 @@ local function updateTrajectoryPreview()
 	end
 end
 
--- === СОЗДАНИЕ ИНТЕРФЕЙСА (HUD, МАГАЗИН ДРОТИКОВ, TRIALS, НАСТРОЙКИ) ===
-
+-- === ИНТЕРФЕЙС (HUD + МАГАЗИН + НАСТРОЙКИ + TRIALS) ===
 local oldGui = playerGui:FindFirstChild("DartAlleyHUD")
 if oldGui then
 	oldGui:Destroy()
@@ -306,152 +298,67 @@ local function addStroke(parent: Instance, color: Color3, thickness: number, tra
 	return s
 end
 
--- === 1. ВЕРХНЯЯ ПАНЕЛЬ СЛОТОВ ДРОТИКОВ (слева вверху, 5 слотов) ===
-local dartBar = Instance.new("Frame")
-dartBar.Name = "DartSlotsBar"
-dartBar.Size = UDim2.fromOffset(420, 62)
-dartBar.Position = UDim2.fromOffset(16, 12)
-dartBar.BackgroundTransparency = 1
-dartBar.Parent = screenGui
+-- === ЛЕВЫЙ ВЕРХ: КНОПКА "МАГАЗИН" + КАРТОЧКИ TRIALS ===
+local leftTop = Instance.new("Frame")
+leftTop.Name = "LeftTop"
+leftTop.Size = UDim2.fromOffset(220, 200)
+leftTop.Position = UDim2.fromOffset(16, 12)
+leftTop.BackgroundTransparency = 1
+leftTop.Parent = screenGui
 
-local dartLayout = Instance.new("UIListLayout")
-dartLayout.FillDirection = Enum.FillDirection.Horizontal
-dartLayout.Padding = UDim.new(0, 8)
-dartLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-dartLayout.Parent = dartBar
+-- Кнопка "Магазин" в тёмно-золотом стиле
+local shopOpenBtn = Instance.new("TextButton")
+shopOpenBtn.Name = "ShopButton"
+shopOpenBtn.Size = UDim2.fromOffset(186, 48)
+shopOpenBtn.Position = UDim2.fromOffset(0, 4)
+shopOpenBtn.BackgroundColor3 = Color3.fromRGB(32, 26, 20)
+shopOpenBtn.BackgroundTransparency = 0.08
+shopOpenBtn.Font = Enum.Font.GothamBlack
+shopOpenBtn.TextSize = 16
+shopOpenBtn.TextColor3 = Color3.fromRGB(246, 208, 92)
+shopOpenBtn.Text = "МАГАЗИН ДРОТИКОВ"
+shopOpenBtn.Parent = leftTop
+addCorner(shopOpenBtn, 12)
+addStroke(shopOpenBtn, Color3.fromRGB(224, 178, 56), 2)
 
-type DartSlotUI = {
-	Button: TextButton,
-	Stroke: UIStroke,
-	PriceLabel: TextLabel,
-	TagLabel: TextLabel,
-}
-local dartSlotUIs: { [Config.DartTypeId]: DartSlotUI } = {}
+-- Индикатор активного дротика прямо под кнопкой Магазина
+local equippedBadge = Instance.new("TextLabel")
+equippedBadge.Size = UDim2.fromOffset(186, 20)
+equippedBadge.Position = UDim2.fromOffset(2, 54)
+equippedBadge.BackgroundTransparency = 1
+equippedBadge.Font = Enum.Font.GothamBold
+equippedBadge.TextSize = 11
+equippedBadge.TextXAlignment = Enum.TextXAlignment.Left
+equippedBadge.TextColor3 = Color3.fromRGB(196, 204, 224)
+equippedBadge.Text = "Надето: Обычный дротик (1 HP)"
+equippedBadge.Parent = leftTop
 
-for _, dartId in ipairs(Config.DART_ORDER) do
-	local spec = Config.DART_TYPES[dartId]
-	local btn = Instance.new("TextButton")
-	btn.Name = "Slot_" .. dartId
-	btn.Size = UDim2.fromOffset(76, 58)
-	btn.BackgroundColor3 = Color3.fromRGB(22, 24, 38)
-	btn.AutoButtonColor = false
-	btn.Text = ""
-	btn.Parent = dartBar
-	addCorner(btn, 12)
-	local stroke = addStroke(btn, Color3.fromRGB(70, 76, 108), 2)
-
-	-- Цветная полоска-индикатор сверху слота
-	local accent = Instance.new("Frame")
-	accent.Size = UDim2.new(1, -14, 0, 4)
-	accent.Position = UDim2.fromOffset(7, 5)
-	accent.BackgroundColor3 = spec.Color
-	accent.BorderSizePixel = 0
-	accent.Parent = btn
-	addCorner(accent, 4)
-
-	local tagLabel = Instance.new("TextLabel")
-	tagLabel.Size = UDim2.new(1, -6, 0, 20)
-	tagLabel.Position = UDim2.fromOffset(3, 12)
-	tagLabel.BackgroundTransparency = 1
-	tagLabel.Font = Enum.Font.GothamBlack
-	tagLabel.TextSize = 14
-	tagLabel.TextColor3 = spec.Color
-	tagLabel.Text = spec.ShortTag
-	tagLabel.Parent = btn
-
-	local nameLabel = Instance.new("TextLabel")
-	nameLabel.Size = UDim2.new(1, -6, 0, 13)
-	nameLabel.Position = UDim2.fromOffset(3, 30)
-	nameLabel.BackgroundTransparency = 1
-	nameLabel.Font = Enum.Font.GothamBold
-	nameLabel.TextSize = 10
-	nameLabel.TextColor3 = Color3.fromRGB(225, 232, 248)
-	nameLabel.Text = spec.Name
-	nameLabel.Parent = btn
-
-	local priceLabel = Instance.new("TextLabel")
-	priceLabel.Size = UDim2.new(1, -6, 0, 13)
-	priceLabel.Position = UDim2.fromOffset(3, 43)
-	priceLabel.BackgroundTransparency = 1
-	priceLabel.Font = Enum.Font.GothamBold
-	priceLabel.TextSize = 10
-	priceLabel.TextColor3 = Color3.fromRGB(255, 214, 72)
-	priceLabel.Text = if spec.Price > 0 then ("LOCK " .. tostring(spec.Price)) else "ГОТОВ"
-	priceLabel.Parent = btn
-
-	btn.Activated:Connect(function()
-		SoundManager.Play("UiClick")
-		selectOrBuyDartRemote:FireServer(dartId)
-	end)
-
-	dartSlotUIs[dartId] = {
-		Button = btn,
-		Stroke = stroke,
-		PriceLabel = priceLabel,
-		TagLabel = tagLabel,
-	}
-end
-
-local function refreshDartShopUI()
-	for _, dartId in ipairs(Config.DART_ORDER) do
-		local spec = Config.DART_TYPES[dartId]
-		local ui = dartSlotUIs[dartId]
-		if not ui then
-			continue
-		end
-		local isUnlocked = unlockedDarts[dartId] == true
-		local isEquipped = equippedDart == dartId
-
-		if isEquipped then
-			ui.Button.BackgroundColor3 = Color3.fromRGB(44, 34, 72)
-			ui.Stroke.Color = spec.Color
-			ui.Stroke.Thickness = 2.8
-			ui.PriceLabel.TextColor3 = Color3.fromRGB(120, 255, 165)
-			ui.PriceLabel.Text = "АКТИВЕН"
-		elseif isUnlocked then
-			ui.Button.BackgroundColor3 = Color3.fromRGB(24, 26, 42)
-			ui.Stroke.Color = Color3.fromRGB(85, 92, 128)
-			ui.Stroke.Thickness = 1.8
-			ui.PriceLabel.TextColor3 = Color3.fromRGB(175, 185, 210)
-			ui.PriceLabel.Text = "ВЫБРАТЬ"
-		else
-			ui.Button.BackgroundColor3 = Color3.fromRGB(18, 19, 30)
-			ui.Stroke.Color = Color3.fromRGB(56, 60, 84)
-			ui.Stroke.Thickness = 1.5
-			ui.PriceLabel.TextColor3 = if currentCoins >= spec.Price
-				then Color3.fromRGB(255, 218, 72)
-				else Color3.fromRGB(180, 125, 95)
-			ui.PriceLabel.Text = "LOCK " .. tostring(spec.Price)
-		end
-	end
-end
-
--- === 2. ДВЕ КОМПАКТНЫЕ КАРТОЧКИ ИСПЫТАНИЙ (слева под слотами дротиков) ===
+-- Карточки Trials под магазином
 local trialsPanel = Instance.new("Frame")
 trialsPanel.Name = "TrialsPanel"
 trialsPanel.Size = UDim2.fromOffset(186, 118)
-trialsPanel.Position = UDim2.fromOffset(16, 82)
+trialsPanel.Position = UDim2.fromOffset(0, 80)
 trialsPanel.BackgroundTransparency = 1
-trialsPanel.Parent = screenGui
+trialsPanel.Parent = leftTop
 
 local trialsLayout = Instance.new("UIListLayout")
 trialsLayout.Padding = UDim.new(0, 8)
 trialsLayout.Parent = trialsPanel
 
-local function createTrialCard(modeId: Config.GameMode, title: string, subtitle: string, rewardText: string, accentColor: Color3): TextButton
+local function createTrialCard(modeId: Config.GameMode, title: string, subtitle: string, rewardText: string, accentColor: Color3)
 	local card = Instance.new("TextButton")
 	card.Name = "Card_" .. modeId
-	card.Size = UDim2.fromOffset(184, 54)
-	card.BackgroundColor3 = Color3.fromRGB(22, 24, 40)
-	card.BackgroundTransparency = 0.12
+	card.Size = UDim2.fromOffset(186, 52)
+	card.BackgroundColor3 = Color3.fromRGB(20, 20, 32)
+	card.BackgroundTransparency = 0.14
 	card.AutoButtonColor = false
 	card.Text = ""
 	card.Parent = trialsPanel
-	addCorner(card, 12)
-	addStroke(card, accentColor, 1.8, 0.2)
+	addCorner(card, 11)
+	addStroke(card, accentColor, 1.5, 0.25)
 
 	local strip = Instance.new("Frame")
-	strip.Size = UDim2.new(0, 5, 1, -12)
+	strip.Size = UDim2.new(0, 4, 1, -12)
 	strip.Position = UDim2.fromOffset(6, 6)
 	strip.BackgroundColor3 = accentColor
 	strip.BorderSizePixel = 0
@@ -459,35 +366,35 @@ local function createTrialCard(modeId: Config.GameMode, title: string, subtitle:
 	addCorner(strip, 4)
 
 	local titleLbl = Instance.new("TextLabel")
-	titleLbl.Size = UDim2.new(1, -24, 0, 20)
-	titleLbl.Position = UDim2.fromOffset(18, 5)
+	titleLbl.Size = UDim2.new(1, -22, 0, 18)
+	titleLbl.Position = UDim2.fromOffset(16, 4)
 	titleLbl.BackgroundTransparency = 1
 	titleLbl.Font = Enum.Font.GothamBlack
-	titleLbl.TextSize = 13
+	titleLbl.TextSize = 12
 	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 	titleLbl.TextColor3 = accentColor
 	titleLbl.Text = title
 	titleLbl.Parent = card
 
 	local subLbl = Instance.new("TextLabel")
-	subLbl.Size = UDim2.new(1, -24, 0, 14)
-	subLbl.Position = UDim2.fromOffset(18, 24)
+	subLbl.Size = UDim2.new(1, -22, 0, 13)
+	subLbl.Position = UDim2.fromOffset(16, 22)
 	subLbl.BackgroundTransparency = 1
 	subLbl.Font = Enum.Font.GothamMedium
 	subLbl.TextSize = 10
 	subLbl.TextXAlignment = Enum.TextXAlignment.Left
-	subLbl.TextColor3 = Color3.fromRGB(210, 218, 236)
+	subLbl.TextColor3 = Color3.fromRGB(204, 210, 226)
 	subLbl.Text = subtitle
 	subLbl.Parent = card
 
 	local rewLbl = Instance.new("TextLabel")
-	rewLbl.Size = UDim2.new(1, -24, 0, 13)
-	rewLbl.Position = UDim2.fromOffset(18, 38)
+	rewLbl.Size = UDim2.new(1, -22, 0, 13)
+	rewLbl.Position = UDim2.fromOffset(16, 36)
 	rewLbl.BackgroundTransparency = 1
 	rewLbl.Font = Enum.Font.GothamBold
 	rewLbl.TextSize = 10
 	rewLbl.TextXAlignment = Enum.TextXAlignment.Left
-	rewLbl.TextColor3 = Color3.fromRGB(255, 222, 82)
+	rewLbl.TextColor3 = Color3.fromRGB(238, 198, 72)
 	rewLbl.Text = rewardText
 	rewLbl.Parent = card
 
@@ -495,14 +402,238 @@ local function createTrialCard(modeId: Config.GameMode, title: string, subtitle:
 		SoundManager.Play("UiClick")
 		startTrialRemote:FireServer(modeId)
 	end)
-
-	return card
 end
 
-createTrialCard("ScoreTrial", "SCORE TRIAL", "5 дротиков • Цель 250", "Награда: +200 монет", Color3.fromRGB(64, 216, 255))
-createTrialCard("BossTrial", "BOSS TRIAL", "8 дротиков • Босс 18 HP", "Награда: +350 монет", Color3.fromRGB(255, 76, 138))
+createTrialCard("ScoreTrial", "SCORE TRIAL", "5 дротиков • Цель 250", "Награда: +200 монет", Color3.fromRGB(78, 198, 232))
+createTrialCard("BossTrial", "BOSS TRIAL", "8 дротиков • Босс 18 HP", "Награда: +350 монет", Color3.fromRGB(224, 78, 128))
 
--- === 3. ВЕРХНИЙ ЦЕНТР: УРОВЕНЬ, КОМБО, ПОЛОСКА TRIAL / BOSS ===
+-- === ОКНО МАГАЗИНА (тёмный неоново-золотой стиль) ===
+local shopOverlay = Instance.new("TextButton")
+shopOverlay.Name = "ShopOverlay"
+shopOverlay.Size = UDim2.fromScale(1, 1)
+shopOverlay.BackgroundColor3 = Color3.fromRGB(8, 8, 14)
+shopOverlay.BackgroundTransparency = 0.42
+shopOverlay.AutoButtonColor = false
+shopOverlay.Text = ""
+shopOverlay.Visible = false
+shopOverlay.ZIndex = 20
+shopOverlay.Parent = screenGui
+
+local shopModal = Instance.new("Frame")
+shopModal.Name = "ShopModal"
+shopModal.AnchorPoint = Vector2.new(0.5, 0.5)
+shopModal.Size = UDim2.fromOffset(580, 410)
+shopModal.Position = UDim2.fromScale(0.5, 0.5)
+shopModal.BackgroundColor3 = Color3.fromRGB(18, 18, 28)
+shopModal.BackgroundTransparency = 0.04
+shopModal.ZIndex = 21
+shopModal.Parent = shopOverlay
+addCorner(shopModal, 18)
+addStroke(shopModal, Color3.fromRGB(226, 178, 56), 2.2)
+
+local shopHeader = Instance.new("TextLabel")
+shopHeader.Size = UDim2.new(1, -120, 0, 36)
+shopHeader.Position = UDim2.fromOffset(20, 14)
+shopHeader.BackgroundTransparency = 1
+shopHeader.Font = Enum.Font.GothamBlack
+shopHeader.TextSize = 22
+shopHeader.TextXAlignment = Enum.TextXAlignment.Left
+shopHeader.TextColor3 = Color3.fromRGB(246, 208, 92)
+shopHeader.Text = "МАГАЗИН ДРОТИКОВ"
+shopHeader.ZIndex = 22
+shopHeader.Parent = shopModal
+
+local shopCloseBtn = Instance.new("TextButton")
+shopCloseBtn.Size = UDim2.fromOffset(92, 34)
+shopCloseBtn.Position = UDim2.new(1, -108, 0, 14)
+shopCloseBtn.BackgroundColor3 = Color3.fromRGB(48, 34, 42)
+shopCloseBtn.Font = Enum.Font.GothamBlack
+shopCloseBtn.TextSize = 13
+shopCloseBtn.TextColor3 = Color3.fromRGB(245, 225, 230)
+shopCloseBtn.Text = "Закрыть"
+shopCloseBtn.ZIndex = 22
+shopCloseBtn.Parent = shopModal
+addCorner(shopCloseBtn, 10)
+addStroke(shopCloseBtn, Color3.fromRGB(190, 96, 112), 1.4)
+
+local shopToast = Instance.new("TextLabel")
+shopToast.Size = UDim2.new(1, -40, 0, 20)
+shopToast.Position = UDim2.fromOffset(20, 52)
+shopToast.BackgroundTransparency = 1
+shopToast.Font = Enum.Font.GothamBold
+shopToast.TextSize = 13
+shopToast.TextXAlignment = Enum.TextXAlignment.Left
+shopToast.TextColor3 = Color3.fromRGB(124, 236, 162)
+shopToast.Text = "Выбери или купи более мощный дротик!"
+shopToast.ZIndex = 22
+shopToast.Parent = shopModal
+
+local shopGridHolder = Instance.new("ScrollingFrame")
+shopGridHolder.Size = UDim2.new(1, -32, 1, -90)
+shopGridHolder.Position = UDim2.fromOffset(16, 78)
+shopGridHolder.BackgroundTransparency = 1
+shopGridHolder.BorderSizePixel = 0
+shopGridHolder.ScrollBarThickness = 5
+shopGridHolder.CanvasSize = UDim2.fromOffset(0, 340)
+shopGridHolder.ZIndex = 22
+shopGridHolder.Parent = shopModal
+
+local shopGrid = Instance.new("UIGridLayout")
+shopGrid.CellSize = UDim2.fromOffset(264, 102)
+shopGrid.CellPadding = UDim2.fromOffset(12, 12)
+shopGrid.SortOrder = Enum.SortOrder.LayoutOrder
+shopGrid.Parent = shopGridHolder
+
+type ShopCardUI = {
+	Frame: Frame,
+	Stroke: UIStroke,
+	ActionBtn: TextButton,
+	ActionStroke: UIStroke,
+}
+local shopCards: { [Config.DartTypeId]: ShopCardUI } = {}
+
+for orderIdx, dartId in ipairs(Config.DART_ORDER) do
+	local spec = Config.DART_TYPES[dartId]
+	local card = Instance.new("Frame")
+	card.Name = "ShopCard_" .. dartId
+	card.LayoutOrder = orderIdx
+	card.BackgroundColor3 = Color3.fromRGB(24, 24, 38)
+	card.ZIndex = 23
+	card.Parent = shopGridHolder
+	addCorner(card, 12)
+	local cardStroke = addStroke(card, if dartId == "Strong" then Color3.fromRGB(232, 182, 52) else Color3.fromRGB(64, 68, 96), 1.6)
+
+	local badge = Instance.new("Frame")
+	badge.Size = UDim2.fromOffset(44, 44)
+	badge.Position = UDim2.fromOffset(10, 12)
+	badge.BackgroundColor3 = spec.BodyColor
+	badge.ZIndex = 24
+	badge.Parent = card
+	addCorner(badge, 10)
+	addStroke(badge, spec.Color, 2)
+
+	local badgeTag = Instance.new("TextLabel")
+	badgeTag.Size = UDim2.fromScale(1, 1)
+	badgeTag.BackgroundTransparency = 1
+	badgeTag.Font = Enum.Font.GothamBlack
+	badgeTag.TextSize = 13
+	badgeTag.TextColor3 = spec.Color
+	badgeTag.Text = spec.ShortTag
+	badgeTag.ZIndex = 25
+	badgeTag.Parent = badge
+
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Size = UDim2.new(1, -68, 0, 20)
+	titleLbl.Position = UDim2.fromOffset(62, 10)
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.Font = Enum.Font.GothamBlack
+	titleLbl.TextSize = 14
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+	titleLbl.TextColor3 = if dartId == "Strong" then Color3.fromRGB(248, 212, 92) else Color3.fromRGB(238, 242, 252)
+	titleLbl.Text = spec.Name
+	titleLbl.ZIndex = 24
+	titleLbl.Parent = card
+
+	local descLbl = Instance.new("TextLabel")
+	descLbl.Size = UDim2.new(1, -68, 0, 28)
+	descLbl.Position = UDim2.fromOffset(62, 30)
+	descLbl.BackgroundTransparency = 1
+	descLbl.Font = Enum.Font.GothamMedium
+	descLbl.TextSize = 11
+	descLbl.TextWrapped = true
+	descLbl.TextXAlignment = Enum.TextXAlignment.Left
+	descLbl.TextYAlignment = Enum.TextYAlignment.Top
+	descLbl.TextColor3 = Color3.fromRGB(184, 192, 214)
+	descLbl.Text = spec.Description
+	descLbl.ZIndex = 24
+	descLbl.Parent = card
+
+	local actionBtn = Instance.new("TextButton")
+	actionBtn.Name = "ActionBtn"
+	actionBtn.Size = UDim2.new(1, -20, 0, 28)
+	actionBtn.Position = UDim2.new(0, 10, 1, -36)
+	actionBtn.BackgroundColor3 = Color3.fromRGB(48, 42, 24)
+	actionBtn.Font = Enum.Font.GothamBlack
+	actionBtn.TextSize = 13
+	actionBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	actionBtn.Text = if spec.Price > 0 then string.format("Купить (%d)", spec.Price) else "Надето"
+	actionBtn.ZIndex = 24
+	actionBtn.Parent = card
+	addCorner(actionBtn, 8)
+	local actionStroke = addStroke(actionBtn, Color3.fromRGB(224, 178, 56), 1.4)
+
+	actionBtn.Activated:Connect(function()
+		SoundManager.Play("UiClick")
+		selectOrBuyDartRemote:FireServer(dartId)
+	end)
+
+	shopCards[dartId] = {
+		Frame = card,
+		Stroke = cardStroke,
+		ActionBtn = actionBtn,
+		ActionStroke = actionStroke,
+	}
+end
+
+local function setShopOpen(open: boolean)
+	isShopOpen = open
+	shopOverlay.Visible = open
+	if open then
+		isPointerDown = false
+		isAimActive = false
+		setPreviewVisible(false)
+	end
+end
+
+shopOpenBtn.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	setShopOpen(not isShopOpen)
+end)
+shopCloseBtn.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	setShopOpen(false)
+end)
+shopOverlay.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	setShopOpen(false)
+end)
+
+local function refreshShopUI()
+	local eqSpec = Config.DART_TYPES[equippedDart]
+	if eqSpec then
+		equippedBadge.Text = string.format("Надето: %s (%d HP)", eqSpec.Name, eqSpec.Damage)
+	end
+
+	for _, dartId in ipairs(Config.DART_ORDER) do
+		local spec = Config.DART_TYPES[dartId]
+		local ui = shopCards[dartId]
+		if not ui then
+			continue
+		end
+		local isUnlocked = unlockedDarts[dartId] == true
+		local isEquipped = equippedDart == dartId
+
+		if isEquipped then
+			ui.ActionBtn.Text = "Надето"
+			ui.ActionBtn.BackgroundColor3 = Color3.fromRGB(34, 96, 62)
+			ui.ActionStroke.Color = Color3.fromRGB(98, 224, 148)
+			ui.Stroke.Color = Color3.fromRGB(98, 224, 148)
+		elseif isUnlocked then
+			ui.ActionBtn.Text = "Надеть"
+			ui.ActionBtn.BackgroundColor3 = Color3.fromRGB(52, 46, 86)
+			ui.ActionStroke.Color = Color3.fromRGB(168, 134, 242)
+			ui.Stroke.Color = Color3.fromRGB(94, 98, 136)
+		else
+			ui.ActionBtn.Text = string.format("Купить (%d)", spec.Price)
+			local canAfford = currentCoins >= spec.Price
+			ui.ActionBtn.BackgroundColor3 = if canAfford then Color3.fromRGB(132, 92, 24) else Color3.fromRGB(36, 32, 44)
+			ui.ActionStroke.Color = if canAfford then Color3.fromRGB(242, 198, 68) else Color3.fromRGB(94, 78, 86)
+			ui.Stroke.Color = if dartId == "Strong" then Color3.fromRGB(224, 174, 52) else Color3.fromRGB(64, 68, 96)
+		end
+	end
+end
+
+-- === ВЕРХНИЙ ЦЕНТР: УРОВЕНЬ, КОМБО, ПОЛОСКА TRIAL / BOSS ===
 local centerTop = Instance.new("Frame")
 centerTop.Name = "CenterTop"
 centerTop.Size = UDim2.fromOffset(300, 110)
@@ -513,22 +644,21 @@ centerTop.Parent = screenGui
 local levelPill = Instance.new("Frame")
 levelPill.Size = UDim2.fromOffset(170, 32)
 levelPill.Position = UDim2.new(0.5, -85, 0, 2)
-levelPill.BackgroundColor3 = Color3.fromRGB(22, 24, 40)
-levelPill.BackgroundTransparency = 0.15
+levelPill.BackgroundColor3 = Color3.fromRGB(20, 20, 32)
+levelPill.BackgroundTransparency = 0.14
 levelPill.Parent = centerTop
 addCorner(levelPill, 10)
-addStroke(levelPill, Color3.fromRGB(115, 92, 240), 1.8)
+addStroke(levelPill, Color3.fromRGB(142, 108, 224), 1.6)
 
 local levelLabel = Instance.new("TextLabel")
 levelLabel.Size = UDim2.fromScale(1, 1)
 levelLabel.BackgroundTransparency = 1
 levelLabel.Font = Enum.Font.GothamBlack
 levelLabel.TextSize = 15
-levelLabel.TextColor3 = Color3.fromRGB(235, 240, 255)
+levelLabel.TextColor3 = Color3.fromRGB(235, 240, 252)
 levelLabel.Text = "УРОВЕНЬ 1"
 levelLabel.Parent = levelPill
 
--- Анимированная надпись COMBO x2..x5
 local comboLabel = Instance.new("TextLabel")
 comboLabel.Name = "ComboLabel"
 comboLabel.Size = UDim2.fromOffset(220, 34)
@@ -536,9 +666,9 @@ comboLabel.Position = UDim2.new(0.5, -110, 0, 38)
 comboLabel.BackgroundTransparency = 1
 comboLabel.Font = Enum.Font.GothamBlack
 comboLabel.TextSize = 24
-comboLabel.TextColor3 = Color3.fromRGB(255, 214, 58)
-comboLabel.TextStrokeColor3 = Color3.fromRGB(48, 18, 86)
-comboLabel.TextStrokeTransparency = 0.15
+comboLabel.TextColor3 = Color3.fromRGB(246, 204, 66)
+comboLabel.TextStrokeColor3 = Color3.fromRGB(24, 16, 36)
+comboLabel.TextStrokeTransparency = 0.12
 comboLabel.Text = ""
 comboLabel.Visible = false
 comboLabel.Parent = centerTop
@@ -546,17 +676,16 @@ local comboScale = Instance.new("UIScale")
 comboScale.Scale = 1
 comboScale.Parent = comboLabel
 
--- Панель активного испытания (Score Trial / Boss Trial)
 local trialHud = Instance.new("Frame")
 trialHud.Name = "TrialHUD"
 trialHud.Size = UDim2.fromOffset(286, 56)
 trialHud.Position = UDim2.new(0.5, -143, 0, 38)
-trialHud.BackgroundColor3 = Color3.fromRGB(24, 20, 42)
+trialHud.BackgroundColor3 = Color3.fromRGB(20, 18, 34)
 trialHud.BackgroundTransparency = 0.12
 trialHud.Visible = false
 trialHud.Parent = centerTop
 addCorner(trialHud, 12)
-local trialHudStroke = addStroke(trialHud, Color3.fromRGB(255, 76, 138), 2)
+local trialHudStroke = addStroke(trialHud, Color3.fromRGB(224, 78, 128), 1.8)
 
 local trialInfoLabel = Instance.new("TextLabel")
 trialInfoLabel.Size = UDim2.new(1, -68, 0, 22)
@@ -565,17 +694,17 @@ trialInfoLabel.BackgroundTransparency = 1
 trialInfoLabel.Font = Enum.Font.GothamBlack
 trialInfoLabel.TextSize = 13
 trialInfoLabel.TextXAlignment = Enum.TextXAlignment.Left
-trialInfoLabel.TextColor3 = Color3.fromRGB(255, 240, 250)
-trialInfoLabel.Text = "BOSS HP: 18/18 • Дротики: 8"
+trialInfoLabel.TextColor3 = Color3.fromRGB(245, 236, 245)
+trialInfoLabel.Text = "БОСС HP: 18/18 • Дротики: 8"
 trialInfoLabel.Parent = trialHud
 
 local exitTrialBtn = Instance.new("TextButton")
 exitTrialBtn.Size = UDim2.fromOffset(54, 22)
 exitTrialBtn.Position = UDim2.new(1, -60, 0, 5)
-exitTrialBtn.BackgroundColor3 = Color3.fromRGB(68, 42, 74)
+exitTrialBtn.BackgroundColor3 = Color3.fromRGB(62, 38, 66)
 exitTrialBtn.Font = Enum.Font.GothamBold
 exitTrialBtn.TextSize = 11
-exitTrialBtn.TextColor3 = Color3.fromRGB(255, 220, 230)
+exitTrialBtn.TextColor3 = Color3.fromRGB(245, 220, 230)
 exitTrialBtn.Text = "Выйти"
 exitTrialBtn.Parent = trialHud
 addCorner(exitTrialBtn, 6)
@@ -587,37 +716,36 @@ end)
 local trialBarBg = Instance.new("Frame")
 trialBarBg.Size = UDim2.new(1, -20, 0, 12)
 trialBarBg.Position = UDim2.new(0, 10, 1, -20)
-trialBarBg.BackgroundColor3 = Color3.fromRGB(42, 34, 60)
+trialBarBg.BackgroundColor3 = Color3.fromRGB(36, 32, 52)
 trialBarBg.BorderSizePixel = 0
 trialBarBg.Parent = trialHud
 addCorner(trialBarBg, 6)
 
 local trialBarFill = Instance.new("Frame")
 trialBarFill.Size = UDim2.fromScale(1, 1)
-trialBarFill.BackgroundColor3 = Color3.fromRGB(255, 76, 138)
+trialBarFill.BackgroundColor3 = Color3.fromRGB(224, 78, 128)
 trialBarFill.BorderSizePixel = 0
 trialBarFill.Parent = trialBarBg
 addCorner(trialBarFill, 6)
 
--- Большой баннер "LEVEL COMPLETE!" / "TRIAL COMPLETE!"
 local bannerFrame = Instance.new("Frame")
 bannerFrame.Name = "CenterBanner"
 bannerFrame.Size = UDim2.fromOffset(420, 86)
 bannerFrame.Position = UDim2.new(0.5, -210, 0.32, 0)
-bannerFrame.BackgroundColor3 = Color3.fromRGB(22, 18, 42)
-bannerFrame.BackgroundTransparency = 0.1
+bannerFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 32)
+bannerFrame.BackgroundTransparency = 0.08
 bannerFrame.Visible = false
 bannerFrame.Parent = screenGui
 addCorner(bannerFrame, 18)
-local bannerStroke = addStroke(bannerFrame, Color3.fromRGB(115, 255, 168), 3)
+local bannerStroke = addStroke(bannerFrame, Color3.fromRGB(115, 235, 162), 2.5)
 
 local bannerTitle = Instance.new("TextLabel")
 bannerTitle.Size = UDim2.new(1, -16, 0, 44)
 bannerTitle.Position = UDim2.fromOffset(8, 8)
 bannerTitle.BackgroundTransparency = 1
 bannerTitle.Font = Enum.Font.GothamBlack
-bannerTitle.TextSize = 30
-bannerTitle.TextColor3 = Color3.fromRGB(120, 255, 172)
+bannerTitle.TextSize = 28
+bannerTitle.TextColor3 = Color3.fromRGB(120, 238, 168)
 bannerTitle.Text = "LEVEL COMPLETE!"
 bannerTitle.Parent = bannerFrame
 
@@ -626,8 +754,8 @@ bannerSub.Size = UDim2.new(1, -16, 0, 24)
 bannerSub.Position = UDim2.fromOffset(8, 52)
 bannerSub.BackgroundTransparency = 1
 bannerSub.Font = Enum.Font.GothamBold
-bannerSub.TextSize = 16
-bannerSub.TextColor3 = Color3.fromRGB(255, 224, 96)
+bannerSub.TextSize = 15
+bannerSub.TextColor3 = Color3.fromRGB(246, 212, 92)
 bannerSub.Text = "+65 монет • Следующая волна..."
 bannerSub.Parent = bannerFrame
 
@@ -647,7 +775,7 @@ local function showCenterBanner(title: string, subtitle: string, color: Color3, 
 	end)
 end
 
--- === 4. ПРАВЫЙ ВЕРХНИЙ УГОЛ: МОНЕТЫ, СБРОС, НАСТРОЙКИ ===
+-- === ПРАВЫЙ ВЕРХНИЙ УГОЛ: МОНЕТЫ, СБРОС, НАСТРОЙКИ ===
 local rightTop = Instance.new("Frame")
 rightTop.Name = "RightTop"
 rightTop.Size = UDim2.fromOffset(330, 56)
@@ -655,14 +783,13 @@ rightTop.Position = UDim2.new(1, -346, 0, 12)
 rightTop.BackgroundTransparency = 1
 rightTop.Parent = screenGui
 
--- Карточка монет
 local coinPill = Instance.new("Frame")
 coinPill.Size = UDim2.fromOffset(162, 48)
 coinPill.Position = UDim2.fromOffset(0, 4)
-coinPill.BackgroundColor3 = Color3.fromRGB(26, 22, 42)
+coinPill.BackgroundColor3 = Color3.fromRGB(22, 20, 32)
 coinPill.Parent = rightTop
 addCorner(coinPill, 14)
-addStroke(coinPill, Color3.fromRGB(255, 210, 58), 2.2)
+addStroke(coinPill, Color3.fromRGB(226, 178, 56), 2)
 local coinScale = Instance.new("UIScale")
 coinScale.Scale = 1
 coinScale.Parent = coinPill
@@ -670,7 +797,7 @@ coinScale.Parent = coinPill
 local coinDot = Instance.new("Frame")
 coinDot.Size = UDim2.fromOffset(30, 30)
 coinDot.Position = UDim2.new(0, 9, 0.5, -15)
-coinDot.BackgroundColor3 = Color3.fromRGB(255, 212, 48)
+coinDot.BackgroundColor3 = Color3.fromRGB(238, 192, 52)
 coinDot.Parent = coinPill
 addCorner(coinDot, 99)
 local coinStar = Instance.new("TextLabel")
@@ -678,7 +805,7 @@ coinStar.Size = UDim2.fromScale(1, 1)
 coinStar.BackgroundTransparency = 1
 coinStar.Font = Enum.Font.GothamBlack
 coinStar.TextSize = 18
-coinStar.TextColor3 = Color3.fromRGB(110, 62, 6)
+coinStar.TextColor3 = Color3.fromRGB(92, 52, 8)
 coinStar.Text = "$"
 coinStar.Parent = coinDot
 
@@ -689,52 +816,50 @@ coinValueLabel.BackgroundTransparency = 1
 coinValueLabel.Font = Enum.Font.GothamBlack
 coinValueLabel.TextSize = 22
 coinValueLabel.TextXAlignment = Enum.TextXAlignment.Left
-coinValueLabel.TextColor3 = Color3.fromRGB(255, 228, 92)
+coinValueLabel.TextColor3 = Color3.fromRGB(246, 212, 92)
 coinValueLabel.Text = "0"
 coinValueLabel.Parent = coinPill
 
--- Кнопка сброса раунда
 local resetBtn = Instance.new("TextButton")
 resetBtn.Size = UDim2.fromOffset(100, 48)
 resetBtn.Position = UDim2.fromOffset(170, 4)
-resetBtn.BackgroundColor3 = Color3.fromRGB(122, 54, 228)
+resetBtn.BackgroundColor3 = Color3.fromRGB(96, 52, 182)
 resetBtn.Font = Enum.Font.GothamBlack
 resetBtn.TextSize = 14
-resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+resetBtn.TextColor3 = Color3.fromRGB(248, 248, 255)
 resetBtn.Text = "Сброс"
 resetBtn.Parent = rightTop
 addCorner(resetBtn, 14)
-addStroke(resetBtn, Color3.fromRGB(215, 175, 255), 1.8)
+addStroke(resetBtn, Color3.fromRGB(186, 148, 240), 1.6)
 resetBtn.Activated:Connect(function()
 	SoundManager.Play("UiClick")
 	resetRoundRemote:FireServer()
 end)
 
--- Кнопка Настройки (Settings)
 local settingsBtn = Instance.new("TextButton")
 settingsBtn.Size = UDim2.fromOffset(48, 48)
 settingsBtn.Position = UDim2.fromOffset(278, 4)
-settingsBtn.BackgroundColor3 = Color3.fromRGB(34, 38, 60)
+settingsBtn.BackgroundColor3 = Color3.fromRGB(28, 30, 46)
 settingsBtn.Font = Enum.Font.GothamBlack
-settingsBtn.TextSize = 16
-settingsBtn.TextColor3 = Color3.fromRGB(215, 228, 255)
+settingsBtn.TextSize = 15
+settingsBtn.TextColor3 = Color3.fromRGB(215, 224, 245)
 settingsBtn.Text = "SET"
 settingsBtn.Parent = rightTop
 addCorner(settingsBtn, 14)
-addStroke(settingsBtn, Color3.fromRGB(115, 130, 178), 1.8)
+addStroke(settingsBtn, Color3.fromRGB(108, 120, 162), 1.6)
 
--- === 5. ПАНЕЛЬ НАСТРОЕК (Чувствительность 0.3x - 2.0x, Mute, Громкость) ===
+-- === ПАНЕЛЬ НАСТРОЕК ===
 local settingsPanel = Instance.new("Frame")
 settingsPanel.Name = "SettingsPanel"
 settingsPanel.Size = UDim2.fromOffset(276, 198)
 settingsPanel.Position = UDim2.new(1, -292, 0, 70)
-settingsPanel.BackgroundColor3 = Color3.fromRGB(20, 22, 36)
-settingsPanel.BackgroundTransparency = 0.05
+settingsPanel.BackgroundColor3 = Color3.fromRGB(18, 20, 32)
+settingsPanel.BackgroundTransparency = 0.04
 settingsPanel.Visible = false
 settingsPanel.ZIndex = 10
 settingsPanel.Parent = screenGui
 addCorner(settingsPanel, 16)
-addStroke(settingsPanel, Color3.fromRGB(145, 92, 245), 2)
+addStroke(settingsPanel, Color3.fromRGB(145, 92, 232), 1.8)
 
 local settingsTitle = Instance.new("TextLabel")
 settingsTitle.Size = UDim2.new(1, -24, 0, 26)
@@ -743,12 +868,11 @@ settingsTitle.BackgroundTransparency = 1
 settingsTitle.Font = Enum.Font.GothamBlack
 settingsTitle.TextSize = 16
 settingsTitle.TextXAlignment = Enum.TextXAlignment.Left
-settingsTitle.TextColor3 = Color3.fromRGB(240, 244, 255)
+settingsTitle.TextColor3 = Color3.fromRGB(238, 242, 252)
 settingsTitle.Text = "НАСТРОЙКИ"
 settingsTitle.ZIndex = 11
 settingsTitle.Parent = settingsPanel
 
--- Вспомогательный создатель слайдера (работает на ПК мышкой и на телефоне пальцем)
 local function createSlider(
 	parent: Instance,
 	yPos: number,
@@ -773,7 +897,7 @@ local function createSlider(
 	local track = Instance.new("TextButton")
 	track.Size = UDim2.new(1, -28, 0, 18)
 	track.Position = UDim2.fromOffset(14, yPos + 20)
-	track.BackgroundColor3 = Color3.fromRGB(40, 44, 68)
+	track.BackgroundColor3 = Color3.fromRGB(36, 40, 60)
 	track.AutoButtonColor = false
 	track.Text = ""
 	track.ZIndex = 11
@@ -782,7 +906,7 @@ local function createSlider(
 
 	local fill = Instance.new("Frame")
 	fill.Size = UDim2.fromScale(math.clamp(initialAlpha, 0, 1), 1)
-	fill.BackgroundColor3 = Color3.fromRGB(162, 78, 255)
+	fill.BackgroundColor3 = Color3.fromRGB(156, 82, 235)
 	fill.BorderSizePixel = 0
 	fill.ZIndex = 12
 	fill.Parent = track
@@ -792,7 +916,7 @@ local function createSlider(
 	knob.AnchorPoint = Vector2.new(0.5, 0.5)
 	knob.Size = UDim2.fromOffset(22, 22)
 	knob.Position = UDim2.fromScale(math.clamp(initialAlpha, 0, 1), 0.5)
-	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	knob.BackgroundColor3 = Color3.fromRGB(245, 245, 252)
 	knob.ZIndex = 13
 	knob.Parent = track
 	addCorner(knob, 99)
@@ -885,7 +1009,7 @@ createSlider(
 local muteBtn = Instance.new("TextButton")
 muteBtn.Size = UDim2.new(1, -28, 0, 34)
 muteBtn.Position = UDim2.fromOffset(14, 150)
-muteBtn.BackgroundColor3 = Color3.fromRGB(42, 134, 88)
+muteBtn.BackgroundColor3 = Color3.fromRGB(38, 122, 78)
 muteBtn.Font = Enum.Font.GothamBlack
 muteBtn.TextSize = 14
 muteBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -899,10 +1023,10 @@ muteBtn.Activated:Connect(function()
 	SoundManager.SetMuted(newMuted)
 	if newMuted then
 		muteBtn.Text = "Звук: ВЫКЛ"
-		muteBtn.BackgroundColor3 = Color3.fromRGB(152, 52, 62)
+		muteBtn.BackgroundColor3 = Color3.fromRGB(142, 48, 56)
 	else
 		muteBtn.Text = "Звук: ВКЛ"
-		muteBtn.BackgroundColor3 = Color3.fromRGB(42, 134, 88)
+		muteBtn.BackgroundColor3 = Color3.fromRGB(38, 122, 78)
 		SoundManager.Play("UiClick")
 	end
 end)
@@ -912,31 +1036,29 @@ settingsBtn.Activated:Connect(function()
 	settingsPanel.Visible = not settingsPanel.Visible
 end)
 
--- Подсказка снизу
 local hintPill = Instance.new("Frame")
 hintPill.Size = UDim2.fromOffset(480, 32)
 hintPill.Position = UDim2.new(0.5, -240, 1, -44)
-hintPill.BackgroundColor3 = Color3.fromRGB(18, 20, 34)
+hintPill.BackgroundColor3 = Color3.fromRGB(18, 18, 28)
 hintPill.BackgroundTransparency = 0.25
 hintPill.Parent = screenGui
 addCorner(hintPill, 16)
-addStroke(hintPill, Color3.fromRGB(142, 82, 245), 1.4, 0.35)
+addStroke(hintPill, Color3.fromRGB(196, 154, 62), 1.2, 0.4)
 
 local hintLabel = Instance.new("TextLabel")
 hintLabel.Size = UDim2.fromScale(1, 1)
 hintLabel.BackgroundTransparency = 1
 hintLabel.Font = Enum.Font.GothamBold
 hintLabel.TextSize = 13
-hintLabel.TextColor3 = Color3.fromRGB(224, 232, 250)
-hintLabel.Text = "Зажми ЛКМ / экран, потяни для прицеливания и отпусти • Целься в центр для КРИТА x2!"
+hintLabel.TextColor3 = Color3.fromRGB(224, 228, 240)
+hintLabel.Text = "Зажми ЛКМ / экран, потяни для прицеливания и отпусти • Накопи 100 монет на Сильный дротик!"
 hintLabel.Parent = hintPill
 
 -- === ОБНОВЛЕНИЕ UI ПО СОБЫТИЯМ СЕРВЕРА ===
-
 local function setCoinsDisplay(newCoins: number, animate: boolean)
 	currentCoins = newCoins
 	coinValueLabel.Text = tostring(newCoins)
-	refreshDartShopUI()
+	refreshShopUI()
 	if animate then
 		coinScale.Scale = 1.15
 		TweenService:Create(coinScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
@@ -948,7 +1070,7 @@ local function updateComboUI(combo: number)
 	if combo >= 2 then
 		comboLabel.Visible = true
 		comboLabel.Text = string.format("COMBO x%d!", combo)
-		comboScale.Scale = 1.32
+		comboScale.Scale = 1.3
 		TweenService:Create(comboScale, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 	else
 		comboLabel.Visible = false
@@ -972,8 +1094,8 @@ local function applyModeState(data: { [string]: any })
 		local left = (data.TrialDartsLeft :: number?) or 0
 		levelLabel.Text = "SCORE TRIAL"
 		trialHud.Visible = true
-		trialHudStroke.Color = Color3.fromRGB(64, 216, 255)
-		trialBarFill.BackgroundColor3 = Color3.fromRGB(64, 216, 255)
+		trialHudStroke.Color = Color3.fromRGB(78, 198, 232)
+		trialBarFill.BackgroundColor3 = Color3.fromRGB(78, 198, 232)
 		trialInfoLabel.Text = string.format("Очки: %d/%d • Дротики: %d", score, target, left)
 		trialBarFill.Size = UDim2.fromScale(math.clamp(score / target, 0, 1), 1)
 	elseif currentMode == "BossTrial" then
@@ -982,8 +1104,8 @@ local function applyModeState(data: { [string]: any })
 		local left = (data.TrialDartsLeft :: number?) or 0
 		levelLabel.Text = "BOSS TRIAL"
 		trialHud.Visible = true
-		trialHudStroke.Color = Color3.fromRGB(255, 76, 138)
-		trialBarFill.BackgroundColor3 = Color3.fromRGB(255, 76, 138)
+		trialHudStroke.Color = Color3.fromRGB(224, 78, 128)
+		trialBarFill.BackgroundColor3 = Color3.fromRGB(224, 78, 128)
 		trialInfoLabel.Text = string.format("БОСС HP: %d/%d • Дротики: %d", hp, maxHp, left)
 		trialBarFill.Size = UDim2.fromScale(math.clamp(hp / maxHp, 0, 1), 1)
 	end
@@ -1013,7 +1135,7 @@ gameEventRemote.OnClientEvent:Connect(function(eventType: string, payload: any)
 			updateComboUI(data.Combo)
 		end
 		applyModeState(data)
-		refreshDartShopUI()
+		refreshShopUI()
 	elseif eventType == "ModeState" then
 		applyModeState(data)
 	elseif eventType == "ComboChanged" then
@@ -1022,6 +1144,8 @@ gameEventRemote.OnClientEvent:Connect(function(eventType: string, payload: any)
 		local kind = data.Kind :: string
 		local pos = data.Position :: Vector3?
 		local pts = (data.Points :: number?) or 0
+		local dmg = (data.DamageDealt :: number?) or 1
+		local isStrong = data.IsStrong == true
 		local combo = (data.Combo :: number?) or 1
 
 		if typeof(data.Coins) == "number" and data.Coins ~= currentCoins then
@@ -1030,69 +1154,79 @@ gameEventRemote.OnClientEvent:Connect(function(eventType: string, payload: any)
 
 		if kind == "Gear" then
 			SoundManager.Play("GearClang")
-			triggerCameraShake(0.28)
+			triggerCameraShake(0.24)
 			if pos then
-				spawnFloatingPopup(pos, "РИКОШЕТ!", Color3.fromRGB(255, 190, 62), false)
+				spawnFloatingPopup(pos, "РИКОШЕТ!", Color3.fromRGB(242, 186, 62), false)
 			end
 		elseif kind == "Coin" then
 			SoundManager.Play("CoinPickup")
 			if pos then
-				spawnFloatingPopup(pos, "+" .. tostring(pts), Color3.fromRGB(255, 224, 68), false)
+				spawnFloatingPopup(pos, "+" .. tostring(pts), Color3.fromRGB(245, 210, 68), false)
 			end
 		elseif kind == "Explosion" then
 			SoundManager.Play("Explosion")
-			triggerCameraShake(0.55)
+			triggerCameraShake(0.5)
 			if pos then
-				spawnFloatingPopup(pos, "BOOM! +" .. tostring(pts), Color3.fromRGB(255, 92, 68), true)
+				spawnFloatingPopup(pos, "BOOM! +" .. tostring(pts), Color3.fromRGB(238, 86, 68), true)
 			end
 		elseif kind == "Jackpot" then
 			SoundManager.Play("BullseyeCrit", 0.15)
 			SoundManager.Play("CoinPickup")
-			triggerCameraShake(0.45)
+			triggerCameraShake(0.4)
 			if pos then
-				spawnFloatingPopup(pos, "JACKPOT +" .. tostring(pts) .. "!", Color3.fromRGB(255, 224, 58), true)
+				spawnFloatingPopup(pos, "JACKPOT +" .. tostring(pts) .. "!", Color3.fromRGB(248, 212, 68), true)
 			end
 		elseif kind == "Bullseye" then
 			SoundManager.Play("BullseyeCrit")
-			SoundManager.PlayTargetHit(combo)
-			triggerCameraShake(0.38)
+			SoundManager.PlayTargetHit(combo, isStrong)
+			triggerCameraShake(if isStrong then 0.45 else 0.34)
 			if pos then
-				spawnFloatingPopup(pos, "CRIT +" .. tostring(pts) .. "!", Color3.fromRGB(255, 228, 72), true)
+				local txt = if dmg >= 2 then string.format("CRIT -%d HP!", dmg) else string.format("CRIT +%d!", pts)
+				spawnFloatingPopup(pos, txt, Color3.fromRGB(248, 216, 76), true)
 			end
 		else
-			SoundManager.PlayTargetHit(combo)
-			triggerCameraShake(0.18)
-			if pos and pts > 0 then
-				spawnFloatingPopup(pos, "+" .. tostring(pts), Color3.fromRGB(128, 255, 178), false)
+			SoundManager.PlayTargetHit(combo, isStrong)
+			triggerCameraShake(if isStrong then 0.32 else 0.16)
+			if pos then
+				if dmg >= 2 then
+					spawnFloatingPopup(pos, string.format("-%d HP!", dmg), Color3.fromRGB(248, 178, 56), true)
+				elseif pts > 0 then
+					spawnFloatingPopup(pos, "+" .. tostring(pts), Color3.fromRGB(122, 232, 162), false)
+				end
 			end
 		end
 	elseif eventType == "LevelComplete" then
 		SoundManager.Play("LevelComplete")
 		local lvl = (data.Level :: number?) or currentLevel
 		local bonus = (data.Bonus :: number?) or 50
-		showCenterBanner("LEVEL COMPLETE!", string.format("Волна %d пройдена • +%d монет", lvl, bonus), Color3.fromRGB(115, 255, 168), 1.45)
+		showCenterBanner("LEVEL COMPLETE!", string.format("Волна %d пройдена • +%d монет", lvl, bonus), Color3.fromRGB(115, 236, 162), 1.45)
 	elseif eventType == "TrialResult" then
 		local ok = data.Success == true
 		if ok then
 			SoundManager.Play("LevelComplete")
 			local rew = (data.Reward :: number?) or 200
-			showCenterBanner("TRIAL COMPLETE!", string.format("Победа! Награда +%d монет", rew), Color3.fromRGB(255, 224, 72), 1.75)
+			showCenterBanner("TRIAL COMPLETE!", string.format("Победа! Награда +%d монет", rew), Color3.fromRGB(246, 212, 78), 1.75)
 		else
 			SoundManager.Play("GearClang", -0.3)
-			showCenterBanner("TRIAL FAILED", "Дротики закончились! Попробуй ещё раз", Color3.fromRGB(255, 92, 92), 1.55)
+			showCenterBanner("TRIAL FAILED", "Дротики закончились! Попробуй ещё раз", Color3.fromRGB(235, 88, 88), 1.55)
 		end
 	elseif eventType == "ShopResult" then
+		local msg = (data.Message :: string?) or ""
 		if data.Success == true then
 			SoundManager.Play("CoinPickup")
+			shopToast.TextColor3 = Color3.fromRGB(118, 236, 162)
+			shopToast.Text = msg
 		else
 			SoundManager.Play("GearClang", -0.25, 0.6)
+			shopToast.TextColor3 = Color3.fromRGB(238, 102, 102)
+			shopToast.Text = msg
 		end
 	end
 end)
 
--- === ОБРАБОТКА ВВОДА (ПК ЛКМ + МОБИЛЬНЫЙ ТАЧ + DEADZONE) ===
+-- === ОБРАБОТКА ВВОДА (блокируется, когда открыт Магазин или клик по UI) ===
 UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-	if gameProcessed then
+	if gameProcessed or isShopOpen then
 		return
 	end
 
@@ -1116,7 +1250,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 end)
 
 UserInputService.InputChanged:Connect(function(input: InputObject)
-	if not isPointerDown then
+	if not isPointerDown or isShopOpen then
 		return
 	end
 
@@ -1152,15 +1286,18 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 		return
 	end
 
-	local shouldFire = isAimActive
+	local shouldFire = isAimActive and not isShopOpen
 	isPointerDown = false
 	isAimActive = false
 	activeTouchInput = nil
 	setPreviewVisible(false)
 
-	-- Бросаем дротик только если игрок вышел за пределы мёртвой зоны (не случайный клик)
 	if shouldFire then
-		SoundManager.Play("ThrowWhoosh")
+		if equippedDart == "Strong" then
+			SoundManager.Play("StrongThrow")
+		else
+			SoundManager.Play("ThrowWhoosh")
+		end
 		throwDartRemote:FireServer(smoothedAimVelocity)
 		if not hasThrownOnce then
 			hasThrownOnce = true
@@ -1170,7 +1307,6 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 	end
 end)
 
--- === ГЛАВНЫЙ КАДРОВЫЙ ЦИКЛ: КАМЕРА + MICRO SHAKE + ПЛАВНОЕ ПРИЦЕЛИВАНИЕ ===
 RunService.RenderStepped:Connect(function(dt: number)
 	local camera = workspace.CurrentCamera
 	if camera then
@@ -1193,7 +1329,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 		camera.CFrame = CFrame.lookAt(Config.CAMERA_POSITION + shakeOffset, Config.CAMERA_LOOK_AT + shakeOffset * 0.5)
 	end
 
-	if isAimActive then
+	if isAimActive and not isShopOpen then
 		if activeTouchInput == nil then
 			local pos = UserInputService:GetMouseLocation()
 			targetAimVelocity = computeVelocityFromScreen(pos.X, pos.Y, true)
@@ -1204,4 +1340,4 @@ RunService.RenderStepped:Connect(function(dt: number)
 	end
 end)
 
-refreshDartShopUI()
+refreshShopUI()
