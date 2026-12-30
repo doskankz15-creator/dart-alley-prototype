@@ -3,12 +3,12 @@
 	DartAlleyClient (LocalScript)
 	Путь в Roblox Studio: StarterPlayer/StarterPlayerScripts/DartAlleyClient
 
-	Клиентская логика прототипа "Dart Alley":
+	Клиентская логика прототипа "Dart Alley" (улучшенный HUD и плавные анимации):
 	1. Фиксированная 2.5D камера сбоку (Scriptable).
-	2. Прицеливание по зажатию ЛКМ или тапу/удержанию на мобильном экране.
-	3. Визуализация параболической траектории неоновыми фиолетовыми точками.
-	4. Отправка броска на сервер при отпускании.
-	5. Верхний HUD: счётчик монет, всплывающий статус и кнопка сброса башни.
+	2. Прицеливание по зажатию ЛКМ или касанию на мобильном экране.
+	3. Превью траектории из неоновых фиолетовых точек.
+	4. Красивый аркадный HUD: объёмный счётчик монет с золотой монеткой и pop-анимацией,
+	   всплывающий +бонус, стильная кнопка сброса башни и аккуратная подсказка снизу.
 ]]
 
 local Players = game:GetService("Players")
@@ -30,8 +30,8 @@ local feedbackRemote = remotesFolder:WaitForChild("FeedbackEvent") :: RemoteEven
 local isAiming = false
 local activeTouchInput: InputObject? = nil
 local currentAimVelocity = Vector3.new(Config.MIN_LAUNCH_SPEED, 16, 0)
+local hasThrownOnce = false
 
--- Возвращает точку вылета дротика в плоскости Z = 0
 local function getThrowOrigin(): Vector3
 	local character = player.Character
 	if character then
@@ -43,7 +43,6 @@ local function getThrowOrigin(): Vector3
 	return Config.PLAYER_STAND_POS + Config.THROW_ORIGIN_OFFSET
 end
 
--- Проецирует экранные координаты (мышь или палец) на плоскость Z = 0
 local function screenPosToPlayPlane(screenX: number, screenY: number, isViewportCoords: boolean): Vector3?
 	local camera = workspace.CurrentCamera
 	if not camera then
@@ -62,7 +61,6 @@ local function screenPosToPlayPlane(screenX: number, screenY: number, isViewport
 	return ray.Origin + ray.Direction * t
 end
 
--- Вычисляет вектор начальной скорости по экранной позиции курсора/пальца
 local function computeVelocityFromScreen(screenX: number, screenY: number, isViewportCoords: boolean): Vector3
 	local worldPoint = screenPosToPlayPlane(screenX, screenY, isViewportCoords)
 	if not worldPoint then
@@ -70,7 +68,6 @@ local function computeVelocityFromScreen(screenX: number, screenY: number, isVie
 	end
 	local origin = getThrowOrigin()
 	local delta = Vector3.new(worldPoint.X - origin.X, worldPoint.Y - origin.Y, 0)
-	-- Запрещаем бросать строго назад за спину
 	if delta.X < 2 then
 		delta = Vector3.new(2, delta.Y, 0)
 	end
@@ -85,7 +82,7 @@ previewFolder.Parent = workspace
 local previewDots: { Part } = {}
 for i = 1, Config.PREVIEW_DOT_COUNT do
 	local alpha = (i - 1) / math.max(1, Config.PREVIEW_DOT_COUNT - 1)
-	local sizeVal = 0.62 * (1 - alpha * 0.55)
+	local sizeVal = 0.65 * (1 - alpha * 0.52)
 
 	local dot = Instance.new("Part")
 	dot.Name = "Dot_" .. tostring(i)
@@ -96,7 +93,7 @@ for i = 1, Config.PREVIEW_DOT_COUNT do
 	dot.Anchored = true
 	dot.CanCollide = false
 	dot.CastShadow = false
-	dot.Transparency = 1 -- скрыто до начала прицеливания
+	dot.Transparency = 1
 	dot.Parent = previewFolder
 
 	table.insert(previewDots, dot)
@@ -106,7 +103,7 @@ local function setPreviewVisible(visible: boolean)
 	for i, dot in ipairs(previewDots) do
 		if visible then
 			local alpha = (i - 1) / math.max(1, #previewDots - 1)
-			dot.Transparency = 0.08 + alpha * 0.55
+			dot.Transparency = 0.05 + alpha * 0.55
 		else
 			dot.Transparency = 1
 		end
@@ -117,13 +114,12 @@ local function updateTrajectoryPreview()
 	local origin = getThrowOrigin()
 	for i, dot in ipairs(previewDots) do
 		local t = i * Config.PREVIEW_TIME_STEP
-		local pos = Config.SampleTrajectory(origin, currentAimVelocity, t)
-		dot.Position = pos
+		dot.Position = Config.SampleTrajectory(origin, currentAimVelocity, t)
 	end
 end
 
--- Создаём простой верхний UI: счётчик монет и кнопка сброса башни
-local function buildHud(): (TextLabel, TextLabel)
+-- Создаём стильный аркадный HUD
+local function buildHud()
 	local oldGui = playerGui:FindFirstChild("DartAlleyHUD")
 	if oldGui then
 		oldGui:Destroy()
@@ -135,144 +131,357 @@ local function buildHud(): (TextLabel, TextLabel)
 	screenGui.IgnoreGuiInset = false
 	screenGui.Parent = playerGui
 
-	-- Верхняя панель
 	local topBar = Instance.new("Frame")
 	topBar.Name = "TopBar"
-	topBar.Size = UDim2.new(1, -32, 0, 56)
-	topBar.Position = UDim2.new(0, 16, 0, 12)
+	topBar.Size = UDim2.new(1, -36, 0, 72)
+	topBar.Position = UDim2.new(0, 18, 0, 12)
 	topBar.BackgroundTransparency = 1
 	topBar.Parent = screenGui
 
-	-- Счётчик монет (слева сверху)
+	-- === СЧЁТЧИК МОНЕТ (левый верхний угол) ===
+	local coinShadow = Instance.new("Frame")
+	coinShadow.Name = "CoinShadow"
+	coinShadow.Size = UDim2.fromOffset(224, 58)
+	coinShadow.Position = UDim2.fromOffset(0, 8)
+	coinShadow.BackgroundColor3 = Color3.fromRGB(28, 16, 8)
+	coinShadow.BackgroundTransparency = 0.35
+	coinShadow.Parent = topBar
+	local shadowCorner = Instance.new("UICorner")
+	shadowCorner.CornerRadius = UDim.new(0, 16)
+	shadowCorner.Parent = coinShadow
+
 	local coinPill = Instance.new("Frame")
 	coinPill.Name = "CoinPill"
-	coinPill.Size = UDim2.fromOffset(210, 48)
+	coinPill.Size = UDim2.fromOffset(224, 56)
 	coinPill.Position = UDim2.fromOffset(0, 4)
-	coinPill.BackgroundColor3 = Color3.fromRGB(22, 24, 36)
-	coinPill.BackgroundTransparency = 0.15
+	coinPill.BackgroundColor3 = Color3.fromRGB(48, 30, 18)
 	coinPill.Parent = topBar
 
+	local coinScale = Instance.new("UIScale")
+	coinScale.Scale = 1
+	coinScale.Parent = coinPill
+
 	local coinCorner = Instance.new("UICorner")
-	coinCorner.CornerRadius = UDim.new(0, 12)
+	coinCorner.CornerRadius = UDim.new(0, 16)
 	coinCorner.Parent = coinPill
 
+	local coinGrad = Instance.new("UIGradient")
+	coinGrad.Rotation = 90
+	coinGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(72, 46, 28)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(36, 22, 14)),
+	})
+	coinGrad.Parent = coinPill
+
 	local coinStroke = Instance.new("UIStroke")
-	coinStroke.Color = Color3.fromRGB(255, 214, 51)
-	coinStroke.Thickness = 2
+	coinStroke.Color = Color3.fromRGB(255, 206, 64)
+	coinStroke.Thickness = 2.5
 	coinStroke.Parent = coinPill
 
-	local coinLabel = Instance.new("TextLabel")
-	coinLabel.Name = "CoinLabel"
-	coinLabel.Size = UDim2.fromScale(1, 1)
-	coinLabel.BackgroundTransparency = 1
-	coinLabel.Font = Enum.Font.GothamBold
-	coinLabel.TextSize = 22
-	coinLabel.TextColor3 = Color3.fromRGB(255, 224, 96)
-	coinLabel.Text = "Монеты: 0"
-	coinLabel.Parent = coinPill
+	-- Иконка золотой монетки слева внутри карточки
+	local coinIcon = Instance.new("Frame")
+	coinIcon.Name = "CoinIcon"
+	coinIcon.Size = UDim2.fromOffset(38, 38)
+	coinIcon.Position = UDim2.new(0, 10, 0.5, -19)
+	coinIcon.BackgroundColor3 = Color3.fromRGB(255, 212, 54)
+	coinIcon.Parent = coinPill
 
-	-- Всплывающий статус в центре сверху
+	local iconCorner = Instance.new("UICorner")
+	iconCorner.CornerRadius = UDim.new(1, 0)
+	iconCorner.Parent = coinIcon
+
+	local iconGrad = Instance.new("UIGradient")
+	iconGrad.Rotation = 45
+	iconGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 244, 156)),
+		ColorSequenceKeypoint.new(0.55, Color3.fromRGB(255, 198, 38)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(214, 134, 12)),
+	})
+	iconGrad.Parent = coinIcon
+
+	local iconStroke = Instance.new("UIStroke")
+	iconStroke.Color = Color3.fromRGB(255, 246, 185)
+	iconStroke.Thickness = 2
+	iconStroke.Parent = coinIcon
+
+	local iconSymbol = Instance.new("TextLabel")
+	iconSymbol.Size = UDim2.fromScale(1, 1)
+	iconSymbol.BackgroundTransparency = 1
+	iconSymbol.Font = Enum.Font.GothamBlack
+	iconSymbol.TextSize = 22
+	iconSymbol.TextColor3 = Color3.fromRGB(130, 72, 6)
+	iconSymbol.Text = "★"
+	iconSymbol.Parent = coinIcon
+
+	-- Подпись "МОНЕТЫ"
+	local coinTitle = Instance.new("TextLabel")
+	coinTitle.Size = UDim2.new(1, -64, 0, 16)
+	coinTitle.Position = UDim2.fromOffset(58, 6)
+	coinTitle.BackgroundTransparency = 1
+	coinTitle.Font = Enum.Font.GothamBold
+	coinTitle.TextSize = 11
+	coinTitle.TextXAlignment = Enum.TextXAlignment.Left
+	coinTitle.TextColor3 = Color3.fromRGB(224, 196, 150)
+	coinTitle.Text = "МОНЕТЫ"
+	coinTitle.Parent = coinPill
+
+	-- Значение счётчика
+	local coinValueLabel = Instance.new("TextLabel")
+	coinValueLabel.Name = "CoinValue"
+	coinValueLabel.Size = UDim2.new(1, -64, 0, 30)
+	coinValueLabel.Position = UDim2.fromOffset(58, 20)
+	coinValueLabel.BackgroundTransparency = 1
+	coinValueLabel.Font = Enum.Font.GothamBlack
+	coinValueLabel.TextSize = 26
+	coinValueLabel.TextXAlignment = Enum.TextXAlignment.Left
+	coinValueLabel.TextColor3 = Color3.fromRGB(255, 230, 102)
+	coinValueLabel.TextStrokeColor3 = Color3.fromRGB(68, 36, 8)
+	coinValueLabel.TextStrokeTransparency = 0.25
+	coinValueLabel.Text = "0"
+	coinValueLabel.Parent = coinPill
+
+	-- Всплывающий текст "+25" рядом со счётчиком
+	local coinDeltaLabel = Instance.new("TextLabel")
+	coinDeltaLabel.Name = "CoinDelta"
+	coinDeltaLabel.Size = UDim2.fromOffset(90, 28)
+	coinDeltaLabel.Position = UDim2.fromOffset(232, 18)
+	coinDeltaLabel.BackgroundTransparency = 1
+	coinDeltaLabel.Font = Enum.Font.GothamBlack
+	coinDeltaLabel.TextSize = 22
+	coinDeltaLabel.TextXAlignment = Enum.TextXAlignment.Left
+	coinDeltaLabel.TextColor3 = Color3.fromRGB(130, 255, 148)
+	coinDeltaLabel.TextStrokeTransparency = 0.2
+	coinDeltaLabel.TextTransparency = 1
+	coinDeltaLabel.Text = ""
+	coinDeltaLabel.Parent = topBar
+
+	-- === БАННЕР СТАТУСА ПО ЦЕНТРУ СВЕРХУ ===
+	local statusBanner = Instance.new("Frame")
+	statusBanner.Name = "StatusBanner"
+	statusBanner.Size = UDim2.fromOffset(320, 44)
+	statusBanner.Position = UDim2.new(0.5, -160, 0, 10)
+	statusBanner.BackgroundColor3 = Color3.fromRGB(34, 22, 16)
+	statusBanner.BackgroundTransparency = 1
+	statusBanner.Parent = topBar
+
+	local statusCorner = Instance.new("UICorner")
+	statusCorner.CornerRadius = UDim.new(0, 14)
+	statusCorner.Parent = statusBanner
+
+	local statusStroke = Instance.new("UIStroke")
+	statusStroke.Color = Color3.fromRGB(255, 206, 80)
+	statusStroke.Thickness = 2
+	statusStroke.Transparency = 1
+	statusStroke.Parent = statusBanner
+
 	local statusLabel = Instance.new("TextLabel")
 	statusLabel.Name = "StatusLabel"
-	statusLabel.Size = UDim2.fromOffset(300, 40)
-	statusLabel.Position = UDim2.new(0.5, -150, 0, 8)
+	statusLabel.Size = UDim2.fromScale(1, 1)
 	statusLabel.BackgroundTransparency = 1
-	statusLabel.Font = Enum.Font.GothamBold
-	statusLabel.TextSize = 22
-	statusLabel.TextColor3 = Color3.fromRGB(235, 210, 255)
-	statusLabel.TextStrokeTransparency = 0.3
+	statusLabel.Font = Enum.Font.GothamBlack
+	statusLabel.TextSize = 20
+	statusLabel.TextColor3 = Color3.fromRGB(255, 240, 200)
+	statusLabel.TextStrokeTransparency = 1
+	statusLabel.TextTransparency = 1
 	statusLabel.Text = ""
-	statusLabel.Parent = topBar
+	statusLabel.Parent = statusBanner
 
-	-- Кнопка сброса башни / перезапуска раунда (справа сверху)
+	-- === КНОПКА СБРОСА БАШНИ (правый верхний угол) ===
+	local resetShadow = Instance.new("Frame")
+	resetShadow.Name = "ResetShadow"
+	resetShadow.Size = UDim2.fromOffset(204, 56)
+	resetShadow.Position = UDim2.new(1, -204, 0, 9)
+	resetShadow.BackgroundColor3 = Color3.fromRGB(64, 24, 122)
+	resetShadow.Parent = topBar
+	local resetShadowCorner = Instance.new("UICorner")
+	resetShadowCorner.CornerRadius = UDim.new(0, 16)
+	resetShadowCorner.Parent = resetShadow
+
 	local resetButton = Instance.new("TextButton")
 	resetButton.Name = "ResetButton"
-	resetButton.Size = UDim2.fromOffset(180, 48)
-	resetButton.Position = UDim2.new(1, -180, 0, 4)
-	resetButton.BackgroundColor3 = Color3.fromRGB(130, 62, 235)
-	resetButton.Font = Enum.Font.GothamBold
-	resetButton.TextSize = 18
-	resetButton.TextColor3 = Color3.fromRGB(255, 255, 255)
-	resetButton.Text = "Сбросить башню"
-	resetButton.AutoButtonColor = true
+	resetButton.Size = UDim2.fromOffset(204, 54)
+	resetButton.Position = UDim2.new(1, -204, 0, 4)
+	resetButton.BackgroundColor3 = Color3.fromRGB(142, 62, 240)
+	resetButton.Text = ""
+	resetButton.AutoButtonColor = false
 	resetButton.Parent = topBar
 
 	local btnCorner = Instance.new("UICorner")
-	btnCorner.CornerRadius = UDim.new(0, 12)
+	btnCorner.CornerRadius = UDim.new(0, 16)
 	btnCorner.Parent = resetButton
 
+	local btnBg = Instance.new("Frame")
+	btnBg.Name = "GradientBg"
+	btnBg.Size = UDim2.fromScale(1, 1)
+	btnBg.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	btnBg.BorderSizePixel = 0
+	btnBg.ZIndex = 1
+	btnBg.Parent = resetButton
+
+	local btnBgCorner = Instance.new("UICorner")
+	btnBgCorner.CornerRadius = UDim.new(0, 16)
+	btnBgCorner.Parent = btnBg
+
+	local btnGrad = Instance.new("UIGradient")
+	btnGrad.Rotation = 90
+	btnGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(178, 96, 255)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(112, 42, 218)),
+	})
+	btnGrad.Parent = btnBg
+
 	local btnStroke = Instance.new("UIStroke")
-	btnStroke.Color = Color3.fromRGB(200, 145, 255)
-	btnStroke.Thickness = 2
+	btnStroke.Color = Color3.fromRGB(238, 204, 255)
+	btnStroke.Thickness = 2.2
 	btnStroke.Parent = resetButton
 
+	local btnLabel = Instance.new("TextLabel")
+	btnLabel.Name = "Label"
+	btnLabel.Size = UDim2.fromScale(1, 1)
+	btnLabel.BackgroundTransparency = 1
+	btnLabel.ZIndex = 2
+	btnLabel.Font = Enum.Font.GothamBlack
+	btnLabel.TextSize = 18
+	btnLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btnLabel.TextStrokeColor3 = Color3.fromRGB(48, 16, 94)
+	btnLabel.TextStrokeTransparency = 0.2
+	btnLabel.Text = "Сбросить башню"
+	btnLabel.Parent = resetButton
+
+	resetButton.MouseButton1Down:Connect(function()
+		resetButton.Position = UDim2.new(1, -204, 0, 7)
+	end)
+	resetButton.MouseButton1Up:Connect(function()
+		resetButton.Position = UDim2.new(1, -204, 0, 4)
+	end)
+	resetButton.MouseLeave:Connect(function()
+		resetButton.Position = UDim2.new(1, -204, 0, 4)
+	end)
 	resetButton.Activated:Connect(function()
 		resetRoundRemote:FireServer()
 	end)
 
-	-- Подсказка снизу
-	local hint = Instance.new("TextLabel")
-	hint.Name = "HintLabel"
-	hint.Size = UDim2.new(1, 0, 0, 32)
-	hint.Position = UDim2.new(0, 0, 1, -40)
-	hint.BackgroundTransparency = 1
-	hint.Font = Enum.Font.GothamMedium
-	hint.TextSize = 16
-	hint.TextColor3 = Color3.fromRGB(220, 224, 240)
-	hint.TextStrokeTransparency = 0.4
-	hint.Text = "Зажми ЛКМ (или экран) чтобы прицелиться и отпусти для броска"
-	hint.Parent = screenGui
+	-- === АККУРАТНАЯ ПЛАШКА ПОДСКАЗКИ СНИЗУ ===
+	local hintPill = Instance.new("Frame")
+	hintPill.Name = "HintPill"
+	hintPill.Size = UDim2.fromOffset(490, 36)
+	hintPill.Position = UDim2.new(0.5, -245, 1, -48)
+	hintPill.BackgroundColor3 = Color3.fromRGB(28, 18, 12)
+	hintPill.BackgroundTransparency = 0.3
+	hintPill.Parent = screenGui
 
-	return coinLabel, statusLabel
+	local hintCorner = Instance.new("UICorner")
+	hintCorner.CornerRadius = UDim.new(1, 0)
+	hintCorner.Parent = hintPill
+
+	local hintStroke = Instance.new("UIStroke")
+	hintStroke.Color = Color3.fromRGB(205, 145, 85)
+	hintStroke.Thickness = 1.5
+	hintStroke.Transparency = 0.4
+	hintStroke.Parent = hintPill
+
+	local hintLabel = Instance.new("TextLabel")
+	hintLabel.Size = UDim2.fromScale(1, 1)
+	hintLabel.BackgroundTransparency = 1
+	hintLabel.Font = Enum.Font.GothamBold
+	hintLabel.TextSize = 15
+	hintLabel.TextColor3 = Color3.fromRGB(246, 232, 206)
+	hintLabel.Text = "🎯  Зажми ЛКМ (или экран) чтобы прицелиться и отпусти для броска"
+	hintLabel.Parent = hintPill
+
+	return {
+		CoinValue = coinValueLabel,
+		CoinScale = coinScale,
+		CoinDelta = coinDeltaLabel,
+		StatusBanner = statusBanner,
+		StatusStroke = statusStroke,
+		StatusLabel = statusLabel,
+		HintPill = hintPill,
+		HintLabel = hintLabel,
+	}
 end
 
-local coinLabel, statusLabel = buildHud()
+local hud = buildHud()
+local lastDisplayedCoins = (player:GetAttribute("Coins") :: number?) or 0
+hud.CoinValue.Text = tostring(lastDisplayedCoins)
 
-local function updateCoinsUI()
-	local coins = (player:GetAttribute("Coins") :: number?) or 0
-	coinLabel.Text = "Монеты: " .. tostring(coins)
+local function animateCoinGain(delta: number)
+	-- Pop-анимация карточки счётчика
+	hud.CoinScale.Scale = 1.16
+	TweenService:Create(
+		hud.CoinScale,
+		TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+		{ Scale = 1 }
+	):Play()
+
+	if delta > 0 then
+		hud.CoinDelta.Text = "+" .. tostring(delta)
+		hud.CoinDelta.Position = UDim2.fromOffset(232, 24)
+		hud.CoinDelta.TextTransparency = 0
+		hud.CoinDelta.TextStrokeTransparency = 0.2
+		TweenService:Create(
+			hud.CoinDelta,
+			TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{
+				Position = UDim2.fromOffset(232, 2),
+				TextTransparency = 1,
+				TextStrokeTransparency = 1,
+			}
+		):Play()
+	end
 end
 
-updateCoinsUI()
-player:GetAttributeChangedSignal("Coins"):Connect(updateCoinsUI)
+player:GetAttributeChangedSignal("Coins"):Connect(function()
+	local newCoins = (player:GetAttribute("Coins") :: number?) or 0
+	local delta = newCoins - lastDisplayedCoins
+	lastDisplayedCoins = newCoins
+	hud.CoinValue.Text = tostring(newCoins)
+	if delta > 0 then
+		animateCoinGain(delta)
+	end
+end)
 
--- Показ короткого текстового отклика по центру экрана
+-- Всплывающий баннер-статус по центру сверху
 local statusNonce = 0
-local function showStatus(text: string, color: Color3)
+local function showStatus(text: string, accentColor: Color3)
 	statusNonce += 1
 	local myNonce = statusNonce
-	statusLabel.Text = text
-	statusLabel.TextColor3 = color
-	statusLabel.TextTransparency = 0
-	statusLabel.TextStrokeTransparency = 0.3
 
-	task.delay(0.9, function()
+	hud.StatusLabel.Text = text
+	hud.StatusLabel.TextColor3 = accentColor
+	hud.StatusStroke.Color = accentColor
+
+	hud.StatusBanner.BackgroundTransparency = 0.22
+	hud.StatusStroke.Transparency = 0.15
+	hud.StatusLabel.TextTransparency = 0
+	hud.StatusLabel.TextStrokeTransparency = 0.35
+
+	task.delay(0.95, function()
 		if statusNonce ~= myNonce then
 			return
 		end
-		TweenService:Create(
-			statusLabel,
-			TweenInfo.new(0.35),
-			{ TextTransparency = 1, TextStrokeTransparency = 1 }
-		):Play()
+		local info = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		TweenService:Create(hud.StatusBanner, info, { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(hud.StatusStroke, info, { Transparency = 1 }):Play()
+		TweenService:Create(hud.StatusLabel, info, { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
 	end)
 end
 
 feedbackRemote.OnClientEvent:Connect(function(eventType: string, value: number)
 	if eventType == "GearHit" then
-		showStatus("Отскок от шестерёнки!", Color3.fromRGB(255, 165, 60))
+		showStatus("⚡ Отскок от шестерёнки!", Color3.fromRGB(255, 174, 72))
 	elseif eventType == "SegmentDestroyed" then
-		showStatus(string.format("Блок разрушен! +%d монет", value), Color3.fromRGB(115, 255, 145))
+		showStatus(string.format("💥 Блок разрушен! +%d монет", value), Color3.fromRGB(122, 255, 152))
 	elseif eventType == "SegmentHit" then
-		showStatus(string.format("Попадание! Осталось HP: %d", value), Color3.fromRGB(255, 235, 120))
+		showStatus(string.format("🎯 Попадание! Осталось HP: %d", value), Color3.fromRGB(255, 232, 118))
 	elseif eventType == "CoinCollected" then
-		showStatus(string.format("Монета! +%d", value), Color3.fromRGB(255, 220, 70))
+		showStatus(string.format("★ Монета собрана! +%d", value), Color3.fromRGB(255, 222, 74))
 	elseif eventType == "RoundReset" then
-		showStatus("Башня сброшена!", Color3.fromRGB(190, 140, 255))
+		showStatus("Башня восстановлена!", Color3.fromRGB(210, 158, 255))
 	end
 end)
 
--- Обработка ввода: ЛКМ на ПК и тап/удержание на мобильном
+-- Обработка ввода (ПК и мобильные)
 UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 	if gameProcessed then
 		return
@@ -320,10 +529,16 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 		activeTouchInput = nil
 		setPreviewVisible(false)
 		throwDartRemote:FireServer(currentAimVelocity)
+
+		if not hasThrownOnce then
+			hasThrownOnce = true
+			TweenService:Create(hud.HintPill, TweenInfo.new(0.6), { BackgroundTransparency = 0.72 }):Play()
+			TweenService:Create(hud.HintLabel, TweenInfo.new(0.6), { TextTransparency = 0.45 }):Play()
+		end
 	end
 end)
 
--- Фиксированная 2.5D камера сбоку + обновление дуги прицеливания каждый кадр
+-- Фиксированная 2.5D камера сбоку + обновление дуги прицеливания
 RunService.RenderStepped:Connect(function()
 	local camera = workspace.CurrentCamera
 	if camera then
