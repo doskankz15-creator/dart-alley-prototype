@@ -54,6 +54,7 @@ local selectOrBuyDartRemote = getOrCreateRemote("SelectOrBuyDart")
 local startTrialRemote = getOrCreateRemote("StartTrial")
 local resetRoundRemote = getOrCreateRemote("ResetRound")
 local saveSettingsRemote = getOrCreateRemote("SaveSettings")
+local questActionRemote = getOrCreateRemote("QuestAction")
 local gameEventRemote = getOrCreateRemote("GameEvent")
 
 type PlayerProfile = {
@@ -63,6 +64,9 @@ type PlayerProfile = {
 	EquippedDart: Config.DartTypeId,
 	ThrowSensitivity: number,
 	Combo: number,
+	QuestIndex: number,
+	QuestActive: boolean,
+	QuestProgress: number,
 }
 
 type TowerSegmentEntry = {
@@ -279,6 +283,9 @@ local function syncProfileToClient(player: Player)
 		UnlockedDarts = p.UnlockedDarts,
 		EquippedDart = p.EquippedDart,
 		ThrowSensitivity = p.ThrowSensitivity,
+		QuestIndex = p.QuestIndex,
+		QuestActive = p.QuestActive,
+		QuestProgress = p.QuestProgress,
 		Mode = currentMode,
 		TrialDartsLeft = trialDartsLeft,
 		TrialScore = trialScore,
@@ -310,6 +317,9 @@ local function loadPlayerProfile(player: Player): PlayerProfile
 		EquippedDart = "Basic",
 		ThrowSensitivity = Config.DEFAULT_SENSITIVITY,
 		Combo = 0,
+		QuestIndex = 1,
+		QuestActive = false,
+		QuestProgress = 0,
 	}
 
 	if dataStore and player.UserId > 0 then
@@ -337,6 +347,18 @@ local function loadPlayerProfile(player: Player): PlayerProfile
 			if typeof(data.EquippedDart) == "string" and profile.UnlockedDarts[data.EquippedDart] then
 				profile.EquippedDart = data.EquippedDart :: Config.DartTypeId
 			end
+			if typeof(data.QuestIndex) == "number" then
+				profile.QuestIndex = math.clamp(math.floor(data.QuestIndex), 1, #Config.QUESTS + 1)
+			end
+			if typeof(data.QuestActive) == "boolean" then
+				profile.QuestActive = data.QuestActive
+			end
+			if typeof(data.QuestProgress) == "number" then
+				profile.QuestProgress = math.max(0, math.floor(data.QuestProgress))
+			end
+			if profile.QuestIndex > #Config.QUESTS then
+				profile.UnlockedDarts.Bow = true
+			end
 		end
 	end
 
@@ -354,10 +376,39 @@ local function savePlayerProfile(player: Player)
 		UnlockedDarts = p.UnlockedDarts,
 		EquippedDart = p.EquippedDart,
 		ThrowSensitivity = p.ThrowSensitivity,
+		QuestIndex = p.QuestIndex,
+		QuestActive = p.QuestActive,
+		QuestProgress = p.QuestProgress,
 	}
 	pcall(function()
 		(dataStore :: DataStore):SetAsync(tostring(player.UserId), payload)
 	end)
+end
+
+-- Засчитывает прогресс активного квеста Босса Енота (только на сервере!)
+local function recordQuestProgress(player: Player, goalType: Config.QuestGoalType, amount: number, isMaxMode: boolean?)
+	local p = profiles[player]
+	if not p or not p.QuestActive or p.QuestIndex > #Config.QUESTS then
+		return
+	end
+	local quest = Config.QUESTS[p.QuestIndex]
+	if not quest or quest.GoalType ~= goalType then
+		return
+	end
+	local prev = p.QuestProgress
+	if isMaxMode then
+		p.QuestProgress = math.min(quest.Target, math.max(p.QuestProgress, amount))
+	else
+		p.QuestProgress = math.min(quest.Target, p.QuestProgress + amount)
+	end
+	if p.QuestProgress ~= prev then
+		gameEventRemote:FireClient(player, "QuestUpdate", {
+			QuestIndex = p.QuestIndex,
+			QuestActive = p.QuestActive,
+			QuestProgress = p.QuestProgress,
+			JustCompleted = p.QuestProgress >= quest.Target,
+		})
+	end
 end
 
 local function addCoins(player: Player, amount: number)
@@ -386,6 +437,9 @@ local function setCombo(player: Player, newCombo: number)
 		p.Combo = clamped
 		player:SetAttribute("Combo", clamped)
 		gameEventRemote:FireClient(player, "ComboChanged", { Combo = clamped })
+		if clamped >= 2 then
+			recordQuestProgress(player, "Combo", clamped, true)
+		end
 	end
 end
 
@@ -1128,9 +1182,189 @@ local function buildArena()
 	spawnLoc.Duration = 0
 	spawnLoc.Parent = arenaFolder
 
+-- 3D NPC «Босс Енот» (квест-гивер слева рядом с платформой игрока)
+local function buildRaccoonBossNpc(parent: Instance)
+	local npc = Instance.new("Model")
+	npc.Name = "BossRaccoonNPC"
+	npc.Parent = parent
+
+	local basePos = Vector3.new(-29.5, Config.FLOOR_Y, -2.0)
+
+	-- Деревянный ящик-постамент для Енота
+	makePart({
+		Name = "RaccoonCrate",
+		Size = Vector3.new(3.4, 2.2, 3.4),
+		CFrame = CFrame.new(basePos + Vector3.new(0, 1.1, 0)),
+		Color = Color3.fromRGB(76, 54, 38),
+		Material = Enum.Material.WoodPlanks,
+		CanCollide = false,
+		Parent = npc,
+	})
+
+	local bodyY = 3.55
+	-- Туловище енота (серо-угольный мех)
+	local torso = makePart({
+		Name = "Torso",
+		Size = Vector3.new(1.9, 2.2, 1.6),
+		CFrame = CFrame.new(basePos + Vector3.new(0, bodyY, 0)) * CFrame.Angles(0, math.rad(18), 0),
+		Color = Color3.fromRGB(88, 92, 102),
+		Material = Enum.Material.SmoothPlastic,
+		CanCollide = false,
+		Parent = npc,
+	})
+	npc.PrimaryPart = torso
+
+	-- Светлый животик
+	makePart({
+		Name = "Belly",
+		Size = Vector3.new(1.3, 1.5, 0.35),
+		CFrame = torso.CFrame * CFrame.new(0.85, -0.15, 0),
+		Color = Color3.fromRGB(168, 172, 182),
+		Material = Enum.Material.SmoothPlastic,
+		CanCollide = false,
+		Parent = npc,
+	})
+
+	-- Голова енота
+	local head = makePart({
+		Name = "Head",
+		Size = Vector3.new(1.75, 1.55, 1.7),
+		CFrame = torso.CFrame * CFrame.new(0.1, 1.85, 0),
+		Color = Color3.fromRGB(112, 116, 128),
+		Material = Enum.Material.SmoothPlastic,
+		CanCollide = false,
+		Parent = npc,
+	})
+
+	-- Фирменная чёрная маска енота вокруг глаз
+	makePart({
+		Name = "RaccoonMask",
+		Size = Vector3.new(0.25, 0.55, 1.55),
+		CFrame = head.CFrame * CFrame.new(0.82, 0.08, 0),
+		Color = Color3.fromRGB(24, 24, 30),
+		Material = Enum.Material.SmoothPlastic,
+		CanCollide = false,
+		Parent = npc,
+	})
+
+	-- Глазки
+	for _, zOff in ipairs({ -0.35, 0.35 }) do
+		makePart({
+			Name = "Eye",
+			Size = Vector3.new(0.14, 0.22, 0.22),
+			CFrame = head.CFrame * CFrame.new(0.92, 0.1, zOff),
+			Color = Color3.fromRGB(242, 208, 72),
+			Material = Enum.Material.Neon,
+			Shape = Enum.PartType.Ball,
+			CanCollide = false,
+			CastShadow = false,
+			Parent = npc,
+		})
+	end
+
+	-- Носик и мордочка
+	makePart({
+		Name = "Snout",
+		Size = Vector3.new(0.55, 0.45, 0.72),
+		CFrame = head.CFrame * CFrame.new(1.05, -0.22, 0),
+		Color = Color3.fromRGB(184, 186, 194),
+		Material = Enum.Material.SmoothPlastic,
+		CanCollide = false,
+		Parent = npc,
+	})
+	makePart({
+		Name = "Nose",
+		Size = Vector3.new(0.22, 0.22, 0.28),
+		CFrame = head.CFrame * CFrame.new(1.32, -0.15, 0),
+		Color = Color3.fromRGB(20, 20, 24),
+		Material = Enum.Material.SmoothPlastic,
+		CanCollide = false,
+		Parent = npc,
+	})
+
+	-- Ушки
+	for _, zOff in ipairs({ -0.58, 0.58 }) do
+		makePart({
+			Name = "Ear",
+			Size = Vector3.new(0.35, 0.55, 0.42),
+			CFrame = head.CFrame * CFrame.new(-0.05, 0.92, zOff),
+			Color = Color3.fromRGB(58, 60, 68),
+			Material = Enum.Material.SmoothPlastic,
+			CanCollide = false,
+			Parent = npc,
+		})
+	end
+
+	-- Золотая корона Босса Енотов
+	makePart({
+		Name = "BossCrown",
+		Size = Vector3.new(0.95, 0.42, 0.95),
+		CFrame = head.CFrame * CFrame.new(0, 0.95, 0),
+		Color = Color3.fromRGB(218, 172, 46),
+		Material = Enum.Material.Metal,
+		CanCollide = false,
+		Parent = npc,
+	})
+
+	-- Пушистый полосатый хвост сзади
+	for segIdx = 1, 4 do
+		local isDark = (segIdx % 2 == 1)
+		makePart({
+			Name = "Tail_" .. tostring(segIdx),
+			Size = Vector3.new(0.7, 0.62, 0.62),
+			CFrame = torso.CFrame * CFrame.new(-1.05 - segIdx * 0.52, -0.55 + segIdx * 0.14, 0),
+			Color = if isDark then Color3.fromRGB(32, 32, 38) else Color3.fromRGB(132, 136, 146),
+			Material = Enum.Material.SmoothPlastic,
+			CanCollide = false,
+			Parent = npc,
+		})
+	end
+
+	-- Аккуратная табличка над Боссом Енотом
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "RaccoonLabel"
+	bb.Size = UDim2.fromOffset(150, 42)
+	bb.StudsOffset = Vector3.new(0, 2.3, 0)
+	bb.AlwaysOnTop = false
+	bb.Parent = head
+
+	local card = Instance.new("Frame")
+	card.Size = UDim2.fromScale(1, 1)
+	card.BackgroundColor3 = Color3.fromRGB(20, 18, 28)
+	card.BackgroundTransparency = 0.18
+	card.Parent = bb
+	local cCorner = Instance.new("UICorner")
+	cCorner.CornerRadius = UDim.new(0, 8)
+	cCorner.Parent = card
+	local cStroke = Instance.new("UIStroke")
+	cStroke.Color = Color3.fromRGB(224, 178, 56)
+	cStroke.Thickness = 1.6
+	cStroke.Parent = card
+
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.fromScale(1, 0.58)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.GothamBlack
+	title.TextScaled = true
+	title.TextColor3 = Color3.fromRGB(246, 208, 92)
+	title.Text = "БОСС ЕНОТ"
+	title.Parent = card
+
+	local sub = Instance.new("TextLabel")
+	sub.Size = UDim2.fromScale(1, 0.42)
+	sub.Position = UDim2.fromScale(0, 0.56)
+	sub.BackgroundTransparency = 1
+	sub.Font = Enum.Font.GothamBold
+	sub.TextScaled = true
+	sub.TextColor3 = Color3.fromRGB(210, 218, 236)
+	sub.Text = "10 квестов • Лук!"
+	sub.Parent = card
+end
+
 	buildGearObstacle()
 	buildTowerForWave(currentLevel)
 	buildFloorCoins()
+	buildRaccoonBossNpc(arenaFolder)
 end
 
 local function positionCharacter(character: Model)
@@ -1218,11 +1452,68 @@ local function createDartVisual(origin: Vector3, velocity: Vector3, dartType: Co
 	local spec = Config.DART_TYPES[dartType]
 	local s = spec.Scale
 	local isStrong = dartType == "Strong"
+	local isBow = dartType == "Bow"
 
 	local dartModel = Instance.new("Model")
-	dartModel.Name = "Dart_" .. dartType
+	dartModel.Name = if isBow then "BowArrow" else ("Dart_" .. dartType)
 
 	local baseCF = CFrame.lookAt(origin, origin + velocity)
+
+	if isBow then
+		-- Золотая стрела для Лука Босса Енота
+		local shaft = Instance.new("Part")
+		shaft.Name = "ArrowShaft"
+		shaft.Shape = Enum.PartType.Cylinder
+		shaft.Size = Vector3.new(2.8, 0.16, 0.16)
+		shaft.Color = Color3.fromRGB(132, 86, 44)
+		shaft.Material = Enum.Material.Wood
+		shaft.Anchored = true
+		shaft.CanCollide = false
+		shaft.CFrame = baseCF * CFrame.Angles(0, math.rad(90), 0)
+		shaft.Parent = dartModel
+		dartModel.PrimaryPart = shaft
+
+		local head = Instance.new("Part")
+		head.Name = "ArrowHead"
+		head.Size = Vector3.new(0.28, 0.36, 0.75)
+		head.Color = Color3.fromRGB(242, 198, 56)
+		head.Material = Enum.Material.Metal
+		head.Anchored = true
+		head.CanCollide = false
+		head.CFrame = baseCF * CFrame.new(0, 0, -1.55)
+		head.Parent = dartModel
+
+		for _, fSize in ipairs({ Vector3.new(0.06, 0.72, 0.68), Vector3.new(0.72, 0.06, 0.68) }) do
+			local feather = Instance.new("Part")
+			feather.Name = "Feather"
+			feather.Size = fSize
+			feather.Color = Color3.fromRGB(246, 206, 68)
+			feather.Material = Enum.Material.SmoothPlastic
+			feather.Anchored = true
+			feather.CanCollide = false
+			feather.CFrame = baseCF * CFrame.new(0, 0, 1.2)
+			feather.Parent = dartModel
+		end
+
+		local a0 = Instance.new("Attachment")
+		a0.Position = Vector3.new(1.1, 0.2, 0)
+		a0.Parent = shaft
+		local a1 = Instance.new("Attachment")
+		a1.Position = Vector3.new(1.1, -0.2, 0)
+		a1.Parent = shaft
+
+		local trail = Instance.new("Trail")
+		trail.Attachment0 = a0
+		trail.Attachment1 = a1
+		trail.Lifetime = 0.45
+		trail.Color = ColorSequence.new(Color3.fromRGB(248, 208, 68), Color3.fromRGB(115, 232, 168))
+		trail.Transparency = NumberSequence.new(0.12, 1)
+		trail.LightEmission = 0.75
+		trail.Parent = shaft
+
+		dartModel.Parent = projectilesFolder
+		return dartModel
+	end
 
 	-- Основной металлический корпус (баррель)
 	local barrel = Instance.new("Part")
@@ -1339,6 +1630,7 @@ local function checkWaveOrTrialProgress(player: Player)
 		end
 		if alive == 0 then
 			waveTransitioning = true
+			recordQuestProgress(player, "Waves", 1, false)
 			local waveBonus = 50 + currentLevel * 15
 			addCoins(player, waveBonus)
 			local p = profiles[player]
@@ -1465,8 +1757,21 @@ local function damageSegment(
 	local finalDamage = if isBullseye then baseDamage * 2 else baseDamage
 	entry.HP -= finalDamage
 
+	if not isChainExplosion then
+		recordQuestProgress(player, "Hits", 1, false)
+		if isBullseye then
+			recordQuestProgress(player, "Bullseye", 1, false)
+		end
+	end
+
 	if entry.HP <= 0 then
 		entry.Destroyed = true
+		recordQuestProgress(player, "DestroyBlocks", 1, false)
+		if entry.BlockType == "Explosive" then
+			recordQuestProgress(player, "ExplosiveBlocks", 1, false)
+		elseif entry.BlockType == "Jackpot" then
+			recordQuestProgress(player, "JackpotBlocks", 1, false)
+		end
 		local totalCoins = entry.BaseCoins * comboMult * (if isBullseye then 2 else 1)
 		addCoins(player, totalCoins)
 
@@ -1596,7 +1901,7 @@ local function spawnSingleDart(player: Player, origin: Vector3, velocity: Vector
 	local spec = Config.DART_TYPES[dartType]
 	local dartModel = createDartVisual(origin, velocity, dartType)
 	local maxBounces = if dartType == "Ricochet" then 2 else 1
-	local piercesLeft = if dartType == "Piercing" then 1 else 0
+	local piercesLeft = if dartType == "Piercing" or dartType == "Bow" then 1 else 0
 
 	table.insert(activeDarts, {
 		Owner = player,
@@ -1682,6 +1987,13 @@ selectOrBuyDartRemote.OnServerEvent:Connect(function(player: Player, rawDartId: 
 		p.EquippedDart = dartId
 		syncProfileToClient(player)
 		task.spawn(savePlayerProfile, player)
+	elseif dartId == "Bow" then
+		-- Лук нельзя купить за монеты — только за 10 квестов Босса Енота
+		gameEventRemote:FireClient(player, "ShopResult", {
+			Success = false,
+			DartId = dartId,
+			Message = "Пройди 10 квестов Босса Енота!",
+		})
 	else
 		if p.Coins >= spec.Price then
 			p.Coins -= spec.Price
@@ -1691,7 +2003,7 @@ selectOrBuyDartRemote.OnServerEvent:Connect(function(player: Player, rawDartId: 
 			gameEventRemote:FireClient(player, "ShopResult", {
 				Success = true,
 				DartId = dartId,
-				Message = "Куплен и надет: " .. spec.Name,
+				Message = "Куплен и добавлен в инвентарь: " .. spec.Name,
 			})
 			task.spawn(savePlayerProfile, player)
 		else
@@ -1700,6 +2012,56 @@ selectOrBuyDartRemote.OnServerEvent:Connect(function(player: Player, rawDartId: 
 				DartId = dartId,
 				Message = string.format("Нужно %d монет!", spec.Price),
 			})
+		end
+	end
+end)
+
+-- Квесты Босса Енота: взять квест ("Accept") или забрать награду ("Claim")
+questActionRemote.OnServerEvent:Connect(function(player: Player, rawAction: unknown)
+	if typeof(rawAction) ~= "string" then
+		return
+	end
+	local p = profiles[player]
+	if not p then
+		return
+	end
+
+	if rawAction == "Accept" then
+		if p.QuestIndex <= #Config.QUESTS and not p.QuestActive then
+			p.QuestActive = true
+			p.QuestProgress = 0
+			syncProfileToClient(player)
+			task.spawn(savePlayerProfile, player)
+		end
+	elseif rawAction == "Claim" then
+		if p.QuestIndex <= #Config.QUESTS and p.QuestActive then
+			local quest = Config.QUESTS[p.QuestIndex]
+			if quest and p.QuestProgress >= quest.Target then
+				addCoins(player, quest.RewardCoins)
+				local completedId = quest.Id
+				p.QuestIndex += 1
+				p.QuestActive = false
+				p.QuestProgress = 0
+
+				-- После 10-го квеста Босс Енот выдаёт Лук в инвентарь!
+				if p.QuestIndex > #Config.QUESTS then
+					p.UnlockedDarts.Bow = true
+					p.EquippedDart = "Bow"
+					syncProfileToClient(player)
+					gameEventRemote:FireClient(player, "BowUnlocked", {
+						Quote = Config.RACCOON_FINAL_QUOTE,
+						RewardCoins = quest.RewardCoins,
+					})
+				else
+					syncProfileToClient(player)
+					gameEventRemote:FireClient(player, "QuestClaimed", {
+						CompletedId = completedId,
+						RewardCoins = quest.RewardCoins,
+						NextQuestIndex = p.QuestIndex,
+					})
+				end
+				task.spawn(savePlayerProfile, player)
+			end
 		end
 	end
 end)
@@ -1846,7 +2208,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 		local nextPos = Config.SampleTrajectory(dart.Origin, dart.Velocity, dart.Elapsed)
 		local delta = nextPos - dart.LastPos
 		local currentVel = dart.Velocity + Vector3.new(0, -Config.GRAVITY * dart.Elapsed, 0)
-		local isStrong = dart.DartType == "Strong"
+		local isStrong = dart.DartType == "Strong" or dart.DartType == "Bow"
 
 		if dart.DartType == "Ricochet" and dart.Bounces < dart.MaxBounces then
 			if nextPos.Y >= Config.CEILING_Y - 1.5 and currentVel.Y > 0 then
@@ -1868,6 +2230,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if hitPart:GetAttribute("IsFloorCoin") then
 				local reward = (hitPart:GetAttribute("Reward") :: number?) or Config.FLOOR_COIN_REWARD
 				addCoins(dart.Owner, reward)
+				recordQuestProgress(dart.Owner, "Coins", 1, false)
 				if currentMode == "ScoreTrial" then
 					trialScore += reward
 				end
