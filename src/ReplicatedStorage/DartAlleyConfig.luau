@@ -12,8 +12,19 @@
 ]]
 
 export type BlockTypeId = "Normal" | "Armored" | "Explosive" | "Jackpot"
-export type DartTypeId = "Basic" | "Strong" | "Triple" | "Piercing" | "Explosive" | "Ricochet"
+export type DartTypeId = "Basic" | "Strong" | "Triple" | "Piercing" | "Explosive" | "Ricochet" | "Bow"
 export type GameMode = "Normal" | "ScoreTrial" | "BossTrial"
+export type QuestGoalType = "Bullseye" | "Coins" | "Combo" | "Hits" | "ExplosiveBlocks" | "JackpotBlocks" | "Waves" | "DestroyBlocks"
+
+export type QuestSpec = {
+	Id: number,
+	Title: string,
+	Description: string,
+	GoalType: QuestGoalType,
+	Target: number,
+	RewardCoins: number,
+	Dialogue: string,
+}
 
 export type BlockTypeSpec = {
 	Id: BlockTypeId,
@@ -144,8 +155,9 @@ DartAlleyConfig.BLOCK_TYPES = {
 	},
 } :: { [BlockTypeId]: BlockTypeSpec }
 
--- Магазин дротиков: Обычный (1 HP), Сильный (100 монет, 2 HP) и особые дротики
+-- Магазин дротиков (покупаемые в магазине) и полное оружие (включая Лук из квестов Босса Енота)
 DartAlleyConfig.DART_ORDER = { "Basic", "Strong", "Triple", "Piercing", "Explosive", "Ricochet" } :: { DartTypeId }
+DartAlleyConfig.INVENTORY_ORDER = { "Basic", "Strong", "Triple", "Piercing", "Explosive", "Ricochet", "Bow" } :: { DartTypeId }
 DartAlleyConfig.DART_TYPES = {
 	Basic = {
 		Id = "Basic",
@@ -163,7 +175,7 @@ DartAlleyConfig.DART_TYPES = {
 	Strong = {
 		Id = "Strong",
 		Slot = 2,
-		Name = "Сильный дротик",
+		Name = "Прокачанный дротик",
 		ShortTag = "2 HP",
 		Damage = 2,
 		Price = 100,
@@ -171,7 +183,7 @@ DartAlleyConfig.DART_TYPES = {
 		Color = Color3.fromRGB(236, 178, 42),
 		TrailColor = Color3.fromRGB(240, 96, 42),
 		Scale = 1.28,
-		Description = "Тяжёлый чёрно-золотой дротик • Урон: 2 HP",
+		Description = "Сильный чёрно-золотой дротик • Урон: 2 HP",
 	},
 	Triple = {
 		Id = "Triple",
@@ -225,7 +237,115 @@ DartAlleyConfig.DART_TYPES = {
 		Scale = 1.0,
 		Description = "Отскакивает до 2 раз • Урон: 1 HP",
 	},
+	Bow = {
+		Id = "Bow",
+		Slot = 7,
+		Name = "Лук Босса Енота",
+		ShortTag = "ЛУК 3HP",
+		Damage = 3,
+		Price = 0, -- выдаётся за 10 квестов Босса Енота
+		BodyColor = Color3.fromRGB(112, 72, 38),
+		Color = Color3.fromRGB(246, 206, 68),
+		TrailColor = Color3.fromRGB(246, 206, 68),
+		Scale = 1.35,
+		Description = "Награда за 10 квестов Енота • 3 HP + пробитие!",
+	},
 } :: { [DartTypeId]: DartTypeSpec }
+
+-- 10 квестов от Босса Енота (после 10-го: «Ты достоин чего-то лучшего!» -> Лук в инвентарь)
+DartAlleyConfig.RACCOON_FINAL_QUOTE = "Ты достоин чего-то лучшего! Держи мой легендарный Лук — он уже в твоём инвентаре!"
+DartAlleyConfig.QUESTS = {
+	{
+		Id = 1,
+		Title = "Идеальный глаз",
+		Description = "Сделай 5 идеальных попаданий в центр (Bullseye)",
+		GoalType = "Bullseye",
+		Target = 5,
+		RewardCoins = 60,
+		Dialogue = "Покажи мне свою меткость! Попади в яблочко 5 раз.",
+	},
+	{
+		Id = 2,
+		Title = "Любитель блестяшек",
+		Description = "Собери 5 золотых монет на полу",
+		GoalType = "Coins",
+		Target = 5,
+		RewardCoins = 70,
+		Dialogue = "Еноты обожают блестяшки! Сбей 5 монет с пола.",
+	},
+	{
+		Id = 3,
+		Title = "Первая серия",
+		Description = "Достигни комбо x3 подряд",
+		GoalType = "Combo",
+		Target = 3,
+		RewardCoins = 80,
+		Dialogue = "Не промахивайся! Собери серию попаданий COMBO x3.",
+	},
+	{
+		Id = 4,
+		Title = "Меткий стрелок",
+		Description = "Попади по блокам башни 10 раз",
+		GoalType = "Hits",
+		Target = 10,
+		RewardCoins = 90,
+		Dialogue = "Хорошо идёшь! Теперь сделай 10 точных попаданий по башне.",
+	},
+	{
+		Id = 5,
+		Title = "Подрывник аллеи",
+		Description = "Взорви 3 взрывных блока (BOOM)",
+		GoalType = "ExplosiveBlocks",
+		Target = 3,
+		RewardCoins = 100,
+		Dialogue = "Люблю громкий бум! Взорви 3 красных блока BOOM.",
+	},
+	{
+		Id = 6,
+		Title = "Король комбо",
+		Description = "Достигни максимального комбо x5",
+		GoalType = "Combo",
+		Target = 5,
+		RewardCoins = 120,
+		Dialogue = "Пора доказать мастерство: добей серию до COMBO x5!",
+	},
+	{
+		Id = 7,
+		Title = "Охота за золотом",
+		Description = "Разрушь 2 блока Джекпот (x5 GOLD)",
+		GoalType = "JackpotBlocks",
+		Target = 2,
+		RewardCoins = 140,
+		Dialogue = "На вершине башни лежит золото. Сбей 2 блока x5 GOLD!",
+	},
+	{
+		Id = 8,
+		Title = "Покоритель волн",
+		Description = "Пройди 2 полные волны башни",
+		GoalType = "Waves",
+		Target = 2,
+		RewardCoins = 160,
+		Dialogue = "Снеси башню целиком 2 раза и получишь щедрую награду.",
+	},
+	{
+		Id = 9,
+		Title = "Снайпер-виртуоз",
+		Description = "Сделай ещё 5 идеальных попаданий (Bullseye)",
+		GoalType = "Bullseye",
+		Target = 5,
+		RewardCoins = 180,
+		Dialogue = "Почти финиш! Ещё 5 идеальных попаданий прямо в центр.",
+	},
+	{
+		Id = 10,
+		Title = "Финальное испытание Енота",
+		Description = "Разрушь 15 блоков башни",
+		GoalType = "DestroyBlocks",
+		Target = 15,
+		RewardCoins = 250,
+		Dialogue = "Последний шаг! Разрушь 15 блоков — и тебя ждёт легендарная награда!",
+	},
+} :: { QuestSpec }
 
 DartAlleyConfig.TRIALS = {
 	ScoreTrial = {
