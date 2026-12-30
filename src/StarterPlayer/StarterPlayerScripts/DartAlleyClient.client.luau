@@ -30,6 +30,7 @@ local selectOrBuyDartRemote = remotesFolder:WaitForChild("SelectOrBuyDart") :: R
 local startTrialRemote = remotesFolder:WaitForChild("StartTrial") :: RemoteEvent
 local resetRoundRemote = remotesFolder:WaitForChild("ResetRound") :: RemoteEvent
 local saveSettingsRemote = remotesFolder:WaitForChild("SaveSettings") :: RemoteEvent
+local questActionRemote = remotesFolder:WaitForChild("QuestAction") :: RemoteEvent
 local gameEventRemote = remotesFolder:WaitForChild("GameEvent") :: RemoteEvent
 
 -- Состояние клиента
@@ -40,7 +41,16 @@ local currentMode: Config.GameMode = "Normal"
 local currentLevel = 1
 local currentCoins = 0
 local currentCombo = 0
+local questIndex = 1
+local questActive = false
+local questProgress = 0
 local isShopOpen = false
+local isQuestOpen = false
+local isInvOpen = false
+
+local function isAnyModalOpen(): boolean
+	return isShopOpen or isQuestOpen or isInvOpen
+end
 
 -- Состояние прицеливания
 local isPointerDown = false
@@ -298,33 +308,63 @@ local function addStroke(parent: Instance, color: Color3, thickness: number, tra
 	return s
 end
 
--- === ЛЕВЫЙ ВЕРХ: КНОПКА "МАГАЗИН" + КАРТОЧКИ TRIALS ===
+-- === ЛЕВЫЙ ВЕРХ: КНОПКИ «МАГАЗИН», «ИНВЕНТАРЬ», «КВЕСТЫ БОССА ЕНОТОВ» + TRIALS ===
 local leftTop = Instance.new("Frame")
 leftTop.Name = "LeftTop"
-leftTop.Size = UDim2.fromOffset(220, 200)
+leftTop.Size = UDim2.fromOffset(224, 340)
 leftTop.Position = UDim2.fromOffset(16, 12)
 leftTop.BackgroundTransparency = 1
 leftTop.Parent = screenGui
 
--- Кнопка "Магазин" в тёмно-золотом стиле
+-- Кнопка "Магазин"
 local shopOpenBtn = Instance.new("TextButton")
 shopOpenBtn.Name = "ShopButton"
-shopOpenBtn.Size = UDim2.fromOffset(186, 48)
-shopOpenBtn.Position = UDim2.fromOffset(0, 4)
+shopOpenBtn.Size = UDim2.fromOffset(196, 40)
+shopOpenBtn.Position = UDim2.fromOffset(0, 2)
 shopOpenBtn.BackgroundColor3 = Color3.fromRGB(32, 26, 20)
 shopOpenBtn.BackgroundTransparency = 0.08
 shopOpenBtn.Font = Enum.Font.GothamBlack
-shopOpenBtn.TextSize = 16
+shopOpenBtn.TextSize = 14
 shopOpenBtn.TextColor3 = Color3.fromRGB(246, 208, 92)
 shopOpenBtn.Text = "МАГАЗИН ДРОТИКОВ"
 shopOpenBtn.Parent = leftTop
-addCorner(shopOpenBtn, 12)
-addStroke(shopOpenBtn, Color3.fromRGB(224, 178, 56), 2)
+addCorner(shopOpenBtn, 10)
+addStroke(shopOpenBtn, Color3.fromRGB(224, 178, 56), 1.8)
 
--- Индикатор активного дротика прямо под кнопкой Магазина
+-- Кнопка "Инвентарь"
+local invOpenBtn = Instance.new("TextButton")
+invOpenBtn.Name = "InventoryButton"
+invOpenBtn.Size = UDim2.fromOffset(196, 38)
+invOpenBtn.Position = UDim2.fromOffset(0, 48)
+invOpenBtn.BackgroundColor3 = Color3.fromRGB(24, 24, 40)
+invOpenBtn.BackgroundTransparency = 0.08
+invOpenBtn.Font = Enum.Font.GothamBlack
+invOpenBtn.TextSize = 14
+invOpenBtn.TextColor3 = Color3.fromRGB(168, 212, 255)
+invOpenBtn.Text = "ИНВЕНТАРЬ"
+invOpenBtn.Parent = leftTop
+addCorner(invOpenBtn, 10)
+addStroke(invOpenBtn, Color3.fromRGB(112, 168, 232), 1.6)
+
+-- Кнопка "Квесты Босса Енотов"
+local questOpenBtn = Instance.new("TextButton")
+questOpenBtn.Name = "RaccoonQuestButton"
+questOpenBtn.Size = UDim2.fromOffset(196, 40)
+questOpenBtn.Position = UDim2.fromOffset(0, 92)
+questOpenBtn.BackgroundColor3 = Color3.fromRGB(34, 28, 38)
+questOpenBtn.BackgroundTransparency = 0.08
+questOpenBtn.Font = Enum.Font.GothamBlack
+questOpenBtn.TextSize = 13
+questOpenBtn.TextColor3 = Color3.fromRGB(250, 212, 102)
+questOpenBtn.Text = "КВЕСТЫ БОССА ЕНОТОВ"
+questOpenBtn.Parent = leftTop
+addCorner(questOpenBtn, 10)
+local questBtnStroke = addStroke(questOpenBtn, Color3.fromRGB(224, 178, 56), 1.8)
+
+-- Мини-индикатор активного оружия и квеста
 local equippedBadge = Instance.new("TextLabel")
-equippedBadge.Size = UDim2.fromOffset(186, 20)
-equippedBadge.Position = UDim2.fromOffset(2, 54)
+equippedBadge.Size = UDim2.fromOffset(210, 18)
+equippedBadge.Position = UDim2.fromOffset(2, 136)
 equippedBadge.BackgroundTransparency = 1
 equippedBadge.Font = Enum.Font.GothamBold
 equippedBadge.TextSize = 11
@@ -333,11 +373,22 @@ equippedBadge.TextColor3 = Color3.fromRGB(196, 204, 224)
 equippedBadge.Text = "Надето: Обычный дротик (1 HP)"
 equippedBadge.Parent = leftTop
 
--- Карточки Trials под магазином
+local questMiniTracker = Instance.new("TextLabel")
+questMiniTracker.Size = UDim2.fromOffset(220, 18)
+questMiniTracker.Position = UDim2.fromOffset(2, 154)
+questMiniTracker.BackgroundTransparency = 1
+questMiniTracker.Font = Enum.Font.GothamBold
+questMiniTracker.TextSize = 11
+questMiniTracker.TextXAlignment = Enum.TextXAlignment.Left
+questMiniTracker.TextColor3 = Color3.fromRGB(242, 204, 92)
+questMiniTracker.Text = "Енот: нажми чтобы взять квест"
+questMiniTracker.Parent = leftTop
+
+-- Карточки Trials ниже
 local trialsPanel = Instance.new("Frame")
 trialsPanel.Name = "TrialsPanel"
-trialsPanel.Size = UDim2.fromOffset(186, 118)
-trialsPanel.Position = UDim2.fromOffset(0, 80)
+trialsPanel.Size = UDim2.fromOffset(196, 118)
+trialsPanel.Position = UDim2.fromOffset(0, 178)
 trialsPanel.BackgroundTransparency = 1
 trialsPanel.Parent = leftTop
 
@@ -575,7 +626,15 @@ for orderIdx, dartId in ipairs(Config.DART_ORDER) do
 	}
 end
 
+local function closeAllModals()
+	isShopOpen = false
+	isQuestOpen = false
+	isInvOpen = false
+	shopOverlay.Visible = false
+end
+
 local function setShopOpen(open: boolean)
+	closeAllModals()
 	isShopOpen = open
 	shopOverlay.Visible = open
 	if open then
@@ -585,9 +644,346 @@ local function setShopOpen(open: boolean)
 	end
 end
 
+-- === ОКНО КВЕСТОВ БОССА ЕНОТОВ (10 квестов -> ЛУК) ===
+local questOverlay = Instance.new("TextButton")
+questOverlay.Name = "QuestOverlay"
+questOverlay.Size = UDim2.fromScale(1, 1)
+questOverlay.BackgroundColor3 = Color3.fromRGB(8, 8, 14)
+questOverlay.BackgroundTransparency = 0.42
+questOverlay.AutoButtonColor = false
+questOverlay.Text = ""
+questOverlay.Visible = false
+questOverlay.ZIndex = 20
+questOverlay.Parent = screenGui
+
+local questModal = Instance.new("Frame")
+questModal.Name = "QuestModal"
+questModal.AnchorPoint = Vector2.new(0.5, 0.5)
+questModal.Size = UDim2.fromOffset(500, 320)
+questModal.Position = UDim2.fromScale(0.5, 0.5)
+questModal.BackgroundColor3 = Color3.fromRGB(18, 18, 28)
+questModal.BackgroundTransparency = 0.04
+questModal.ZIndex = 21
+questModal.Parent = questOverlay
+addCorner(questModal, 18)
+addStroke(questModal, Color3.fromRGB(226, 178, 56), 2.2)
+
+local questHeader = Instance.new("TextLabel")
+questHeader.Size = UDim2.new(1, -120, 0, 34)
+questHeader.Position = UDim2.fromOffset(20, 14)
+questHeader.BackgroundTransparency = 1
+questHeader.Font = Enum.Font.GothamBlack
+questHeader.TextSize = 20
+questHeader.TextXAlignment = Enum.TextXAlignment.Left
+questHeader.TextColor3 = Color3.fromRGB(246, 208, 92)
+questHeader.Text = "БОСС ЕНОТ • КВЕСТЫ (1/10)"
+questHeader.ZIndex = 22
+questHeader.Parent = questModal
+
+local questCloseBtn = Instance.new("TextButton")
+questCloseBtn.Size = UDim2.fromOffset(90, 32)
+questCloseBtn.Position = UDim2.new(1, -106, 0, 14)
+questCloseBtn.BackgroundColor3 = Color3.fromRGB(48, 34, 42)
+questCloseBtn.Font = Enum.Font.GothamBlack
+questCloseBtn.TextSize = 13
+questCloseBtn.TextColor3 = Color3.fromRGB(245, 225, 230)
+questCloseBtn.Text = "Закрыть"
+questCloseBtn.ZIndex = 22
+questCloseBtn.Parent = questModal
+addCorner(questCloseBtn, 10)
+addStroke(questCloseBtn, Color3.fromRGB(190, 96, 112), 1.4)
+
+local questQuoteBox = Instance.new("Frame")
+questQuoteBox.Size = UDim2.new(1, -40, 0, 56)
+questQuoteBox.Position = UDim2.fromOffset(20, 56)
+questQuoteBox.BackgroundColor3 = Color3.fromRGB(26, 24, 38)
+questQuoteBox.ZIndex = 22
+questQuoteBox.Parent = questModal
+addCorner(questQuoteBox, 10)
+addStroke(questQuoteBox, Color3.fromRGB(122, 108, 162), 1.4)
+
+local questDialogueLbl = Instance.new("TextLabel")
+questDialogueLbl.Size = UDim2.new(1, -20, 1, -10)
+questDialogueLbl.Position = UDim2.fromOffset(10, 5)
+questDialogueLbl.BackgroundTransparency = 1
+questDialogueLbl.Font = Enum.Font.GothamBold
+questDialogueLbl.TextSize = 13
+questDialogueLbl.TextWrapped = true
+questDialogueLbl.TextXAlignment = Enum.TextXAlignment.Left
+questDialogueLbl.TextColor3 = Color3.fromRGB(232, 236, 248)
+questDialogueLbl.Text = "«Покажи мне свою меткость!»"
+questDialogueLbl.ZIndex = 23
+questDialogueLbl.Parent = questQuoteBox
+
+local questTitleLbl = Instance.new("TextLabel")
+questTitleLbl.Size = UDim2.new(1, -40, 0, 24)
+questTitleLbl.Position = UDim2.fromOffset(20, 122)
+questTitleLbl.BackgroundTransparency = 1
+questTitleLbl.Font = Enum.Font.GothamBlack
+questTitleLbl.TextSize = 16
+questTitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+questTitleLbl.TextColor3 = Color3.fromRGB(248, 224, 118)
+questTitleLbl.Text = "Квест 1: Идеальный глаз"
+questTitleLbl.ZIndex = 22
+questTitleLbl.Parent = questModal
+
+local questDescLbl = Instance.new("TextLabel")
+questDescLbl.Size = UDim2.new(1, -40, 0, 22)
+questDescLbl.Position = UDim2.fromOffset(20, 146)
+questDescLbl.BackgroundTransparency = 1
+questDescLbl.Font = Enum.Font.GothamMedium
+questDescLbl.TextSize = 13
+questDescLbl.TextXAlignment = Enum.TextXAlignment.Left
+questDescLbl.TextColor3 = Color3.fromRGB(204, 212, 232)
+questDescLbl.Text = "Сделай 5 идеальных попаданий в центр (Bullseye)"
+questDescLbl.ZIndex = 22
+questDescLbl.Parent = questModal
+
+local questBarBg = Instance.new("Frame")
+questBarBg.Size = UDim2.new(1, -40, 0, 20)
+questBarBg.Position = UDim2.fromOffset(20, 176)
+questBarBg.BackgroundColor3 = Color3.fromRGB(32, 34, 48)
+questBarBg.BorderSizePixel = 0
+questBarBg.ZIndex = 22
+questBarBg.Parent = questModal
+addCorner(questBarBg, 10)
+
+local questBarFill = Instance.new("Frame")
+questBarFill.Size = UDim2.fromScale(0, 1)
+questBarFill.BackgroundColor3 = Color3.fromRGB(236, 186, 52)
+questBarFill.BorderSizePixel = 0
+questBarFill.ZIndex = 23
+questBarFill.Parent = questBarBg
+addCorner(questBarFill, 10)
+
+local questProgressText = Instance.new("TextLabel")
+questProgressText.Size = UDim2.fromScale(1, 1)
+questProgressText.BackgroundTransparency = 1
+questProgressText.Font = Enum.Font.GothamBlack
+questProgressText.TextSize = 12
+questProgressText.TextColor3 = Color3.fromRGB(255, 255, 255)
+questProgressText.TextStrokeTransparency = 0.2
+questProgressText.Text = "0 / 5"
+questProgressText.ZIndex = 24
+questProgressText.Parent = questBarBg
+
+local questRewardLbl = Instance.new("TextLabel")
+questRewardLbl.Size = UDim2.new(1, -40, 0, 20)
+questRewardLbl.Position = UDim2.fromOffset(20, 204)
+questRewardLbl.BackgroundTransparency = 1
+questRewardLbl.Font = Enum.Font.GothamBold
+questRewardLbl.TextSize = 12
+questRewardLbl.TextXAlignment = Enum.TextXAlignment.Left
+questRewardLbl.TextColor3 = Color3.fromRGB(132, 234, 168)
+questRewardLbl.Text = "Награда: +60 монет • За все 10 квестов: ЛУК БОССА ЕНОТА (3 HP!)"
+questRewardLbl.ZIndex = 22
+questRewardLbl.Parent = questModal
+
+local questActionBtn = Instance.new("TextButton")
+questActionBtn.Name = "QuestActionBtn"
+questActionBtn.Size = UDim2.new(1, -40, 0, 44)
+questActionBtn.Position = UDim2.new(0, 20, 1, -60)
+questActionBtn.BackgroundColor3 = Color3.fromRGB(142, 98, 24)
+questActionBtn.Font = Enum.Font.GothamBlack
+questActionBtn.TextSize = 16
+questActionBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+questActionBtn.Text = "Взять квест"
+questActionBtn.ZIndex = 22
+questActionBtn.Parent = questModal
+addCorner(questActionBtn, 12)
+local questActionStroke = addStroke(questActionBtn, Color3.fromRGB(246, 206, 78), 1.8)
+
+-- === ОКНО ИНВЕНТАРЯ (Обычный дротик, Прокачанный дротик, Лук Енота и др.) ===
+local invOverlay = Instance.new("TextButton")
+invOverlay.Name = "InventoryOverlay"
+invOverlay.Size = UDim2.fromScale(1, 1)
+invOverlay.BackgroundColor3 = Color3.fromRGB(8, 8, 14)
+invOverlay.BackgroundTransparency = 0.42
+invOverlay.AutoButtonColor = false
+invOverlay.Text = ""
+invOverlay.Visible = false
+invOverlay.ZIndex = 20
+invOverlay.Parent = screenGui
+
+local invModal = Instance.new("Frame")
+invModal.Name = "InventoryModal"
+invModal.AnchorPoint = Vector2.new(0.5, 0.5)
+invModal.Size = UDim2.fromOffset(580, 420)
+invModal.Position = UDim2.fromScale(0.5, 0.5)
+invModal.BackgroundColor3 = Color3.fromRGB(18, 18, 28)
+invModal.BackgroundTransparency = 0.04
+invModal.ZIndex = 21
+invModal.Parent = invOverlay
+addCorner(invModal, 18)
+addStroke(invModal, Color3.fromRGB(112, 168, 232), 2.2)
+
+local invHeader = Instance.new("TextLabel")
+invHeader.Size = UDim2.new(1, -120, 0, 36)
+invHeader.Position = UDim2.fromOffset(20, 14)
+invHeader.BackgroundTransparency = 1
+invHeader.Font = Enum.Font.GothamBlack
+invHeader.TextSize = 22
+invHeader.TextXAlignment = Enum.TextXAlignment.Left
+invHeader.TextColor3 = Color3.fromRGB(168, 212, 255)
+invHeader.Text = "ИНВЕНТАРЬ ОРУЖИЯ"
+invHeader.ZIndex = 22
+invHeader.Parent = invModal
+
+local invCloseBtn = Instance.new("TextButton")
+invCloseBtn.Size = UDim2.fromOffset(92, 34)
+invCloseBtn.Position = UDim2.new(1, -108, 0, 14)
+invCloseBtn.BackgroundColor3 = Color3.fromRGB(48, 34, 42)
+invCloseBtn.Font = Enum.Font.GothamBlack
+invCloseBtn.TextSize = 13
+invCloseBtn.TextColor3 = Color3.fromRGB(245, 225, 230)
+invCloseBtn.Text = "Закрыть"
+invCloseBtn.ZIndex = 22
+invCloseBtn.Parent = invModal
+addCorner(invCloseBtn, 10)
+addStroke(invCloseBtn, Color3.fromRGB(190, 96, 112), 1.4)
+
+local invGridHolder = Instance.new("ScrollingFrame")
+invGridHolder.Size = UDim2.new(1, -32, 1, -72)
+invGridHolder.Position = UDim2.fromOffset(16, 58)
+invGridHolder.BackgroundTransparency = 1
+invGridHolder.BorderSizePixel = 0
+invGridHolder.ScrollBarThickness = 5
+invGridHolder.CanvasSize = UDim2.fromOffset(0, 440)
+invGridHolder.ZIndex = 22
+invGridHolder.Parent = invModal
+
+local invGrid = Instance.new("UIGridLayout")
+invGrid.CellSize = UDim2.fromOffset(264, 98)
+invGrid.CellPadding = UDim2.fromOffset(12, 10)
+invGrid.SortOrder = Enum.SortOrder.LayoutOrder
+invGrid.Parent = invGridHolder
+
+local invCards: { [Config.DartTypeId]: ShopCardUI } = {}
+for orderIdx, dartId in ipairs(Config.INVENTORY_ORDER) do
+	local spec = Config.DART_TYPES[dartId]
+	local card = Instance.new("Frame")
+	card.Name = "InvCard_" .. dartId
+	card.LayoutOrder = orderIdx
+	card.BackgroundColor3 = Color3.fromRGB(24, 24, 38)
+	card.ZIndex = 23
+	card.Parent = invGridHolder
+	addCorner(card, 12)
+	local cardStroke = addStroke(card, if dartId == "Bow" then Color3.fromRGB(246, 206, 68) else Color3.fromRGB(64, 68, 96), 1.6)
+
+	local badge = Instance.new("Frame")
+	badge.Size = UDim2.fromOffset(48, 42)
+	badge.Position = UDim2.fromOffset(10, 10)
+	badge.BackgroundColor3 = spec.BodyColor
+	badge.ZIndex = 24
+	badge.Parent = card
+	addCorner(badge, 10)
+	addStroke(badge, spec.Color, 2)
+
+	local badgeTag = Instance.new("TextLabel")
+	badgeTag.Size = UDim2.fromScale(1, 1)
+	badgeTag.BackgroundTransparency = 1
+	badgeTag.Font = Enum.Font.GothamBlack
+	badgeTag.TextSize = 11
+	badgeTag.TextColor3 = spec.Color
+	badgeTag.Text = spec.ShortTag
+	badgeTag.ZIndex = 25
+	badgeTag.Parent = badge
+
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Size = UDim2.new(1, -70, 0, 18)
+	titleLbl.Position = UDim2.fromOffset(66, 8)
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.Font = Enum.Font.GothamBlack
+	titleLbl.TextSize = 13
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+	titleLbl.TextColor3 = if dartId == "Bow" then Color3.fromRGB(248, 214, 82) else Color3.fromRGB(238, 242, 252)
+	titleLbl.Text = spec.Name
+	titleLbl.ZIndex = 24
+	titleLbl.Parent = card
+
+	local descLbl = Instance.new("TextLabel")
+	descLbl.Size = UDim2.new(1, -70, 0, 26)
+	descLbl.Position = UDim2.fromOffset(66, 27)
+	descLbl.BackgroundTransparency = 1
+	descLbl.Font = Enum.Font.GothamMedium
+	descLbl.TextSize = 10
+	descLbl.TextWrapped = true
+	descLbl.TextXAlignment = Enum.TextXAlignment.Left
+	descLbl.TextYAlignment = Enum.TextYAlignment.Top
+	descLbl.TextColor3 = Color3.fromRGB(184, 192, 214)
+	descLbl.Text = spec.Description
+	descLbl.ZIndex = 24
+	descLbl.Parent = card
+
+	local actionBtn = Instance.new("TextButton")
+	actionBtn.Size = UDim2.new(1, -20, 0, 26)
+	actionBtn.Position = UDim2.new(0, 10, 1, -34)
+	actionBtn.BackgroundColor3 = Color3.fromRGB(48, 42, 24)
+	actionBtn.Font = Enum.Font.GothamBlack
+	actionBtn.TextSize = 12
+	actionBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	actionBtn.Text = "Надеть"
+	actionBtn.ZIndex = 24
+	actionBtn.Parent = card
+	addCorner(actionBtn, 8)
+	local actionStroke = addStroke(actionBtn, Color3.fromRGB(168, 134, 242), 1.4)
+
+	actionBtn.Activated:Connect(function()
+		SoundManager.Play("UiClick")
+		if unlockedDarts[dartId] then
+			selectOrBuyDartRemote:FireServer(dartId)
+		elseif dartId == "Bow" then
+			-- Переход к квестам Босса Енота
+			isInvOpen = false
+			invOverlay.Visible = false
+			isQuestOpen = true
+			questOverlay.Visible = true
+		else
+			-- Покупка прямо из инвентаря или переход в магазин
+			selectOrBuyDartRemote:FireServer(dartId)
+		end
+	end)
+
+	invCards[dartId] = {
+		Frame = card,
+		Stroke = cardStroke,
+		ActionBtn = actionBtn,
+		ActionStroke = actionStroke,
+	}
+end
+
+local function setQuestOpen(open: boolean)
+	closeAllModals()
+	questOverlay.Visible = false
+	invOverlay.Visible = false
+	isQuestOpen = open
+	questOverlay.Visible = open
+	if open then
+		isPointerDown = false
+		isAimActive = false
+		setPreviewVisible(false)
+	end
+end
+
+local function setInvOpen(open: boolean)
+	closeAllModals()
+	questOverlay.Visible = false
+	invOverlay.Visible = false
+	isInvOpen = open
+	invOverlay.Visible = open
+	if open then
+		isPointerDown = false
+		isAimActive = false
+		setPreviewVisible(false)
+	end
+end
+
 shopOpenBtn.Activated:Connect(function()
 	SoundManager.Play("UiClick")
-	setShopOpen(not isShopOpen)
+	local target = not isShopOpen
+	questOverlay.Visible = false
+	invOverlay.Visible = false
+	setShopOpen(target)
 end)
 shopCloseBtn.Activated:Connect(function()
 	SoundManager.Play("UiClick")
@@ -597,6 +993,108 @@ shopOverlay.Activated:Connect(function()
 	SoundManager.Play("UiClick")
 	setShopOpen(false)
 end)
+
+questOpenBtn.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	setQuestOpen(not isQuestOpen)
+end)
+questCloseBtn.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	setQuestOpen(false)
+end)
+questOverlay.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	setQuestOpen(false)
+end)
+
+invOpenBtn.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	setInvOpen(not isInvOpen)
+end)
+invCloseBtn.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	setInvOpen(false)
+end)
+invOverlay.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	setInvOpen(false)
+end)
+
+questActionBtn.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	if questIndex > #Config.QUESTS then
+		setInvOpen(true)
+		return
+	end
+	local q = Config.QUESTS[questIndex]
+	if not q then
+		return
+	end
+	if not questActive then
+		questActionRemote:FireServer("Accept")
+	elseif questProgress >= q.Target then
+		questActionRemote:FireServer("Claim")
+	end
+end)
+
+local function refreshQuestUI()
+	if questIndex > #Config.QUESTS then
+		questHeader.Text = "БОСС ЕНОТ • ВСЕ 10 КВЕСТОВ ПРОЙДЕНЫ!"
+		questDialogueLbl.Text = "«" .. Config.RACCOON_FINAL_QUOTE .. "»"
+		questTitleLbl.Text = "Легендарная награда получена!"
+		questDescLbl.Text = "Лук Босса Енота (3 HP + пробитие) ждёт в Инвентаре."
+		questBarFill.Size = UDim2.fromScale(1, 1)
+		questBarFill.BackgroundColor3 = Color3.fromRGB(98, 224, 148)
+		questProgressText.Text = "10 / 10 ЗАВЕРШЕНО"
+		questRewardLbl.Text = "Статус: Лук Босса Енота открыт!"
+		questActionBtn.Text = "Открыть Инвентарь"
+		questActionBtn.BackgroundColor3 = Color3.fromRGB(34, 108, 68)
+		questActionStroke.Color = Color3.fromRGB(115, 236, 162)
+		questMiniTracker.Text = "Енот: Лук получен! (10/10)"
+		questBtnStroke.Color = Color3.fromRGB(115, 236, 162)
+		return
+	end
+
+	local q = Config.QUESTS[questIndex]
+	if not q then
+		return
+	end
+	questHeader.Text = string.format("БОСС ЕНОТ • КВЕСТ %d / %d", questIndex, #Config.QUESTS)
+	questDialogueLbl.Text = "«" .. q.Dialogue .. "»"
+	questTitleLbl.Text = string.format("Квест %d: %s", q.Id, q.Title)
+	questDescLbl.Text = q.Description
+	local ratio = math.clamp(questProgress / math.max(1, q.Target), 0, 1)
+	questBarFill.Size = UDim2.fromScale(ratio, 1)
+	questProgressText.Text = string.format("%d / %d", math.min(questProgress, q.Target), q.Target)
+
+	local finalHint = if questIndex == #Config.QUESTS
+		then " + ФИНАЛЬНАЯ НАГРАДА: ЛУК!"
+		else " • За 10/10: ЛУК (3 HP)"
+	questRewardLbl.Text = string.format("Награда: +%d монет%s", q.RewardCoins, finalHint)
+
+	if not questActive then
+		questBarFill.BackgroundColor3 = Color3.fromRGB(122, 130, 162)
+		questActionBtn.Text = "Взять квест"
+		questActionBtn.BackgroundColor3 = Color3.fromRGB(142, 98, 24)
+		questActionStroke.Color = Color3.fromRGB(246, 206, 78)
+		questMiniTracker.Text = string.format("Енот: доступен квест %d/10", questIndex)
+		questBtnStroke.Color = Color3.fromRGB(224, 178, 56)
+	elseif questProgress >= q.Target then
+		questBarFill.BackgroundColor3 = Color3.fromRGB(98, 224, 148)
+		questActionBtn.Text = if questIndex == #Config.QUESTS then "Забрать ЛУК и награду!" else "Забрать награду!"
+		questActionBtn.BackgroundColor3 = Color3.fromRGB(36, 128, 76)
+		questActionStroke.Color = Color3.fromRGB(124, 244, 168)
+		questMiniTracker.Text = string.format("Енот: квест %d ГОТОВ! Забери!", questIndex)
+		questBtnStroke.Color = Color3.fromRGB(115, 242, 162)
+	else
+		questBarFill.BackgroundColor3 = Color3.fromRGB(236, 186, 52)
+		questActionBtn.Text = string.format("В процессе (%d / %d)", questProgress, q.Target)
+		questActionBtn.BackgroundColor3 = Color3.fromRGB(40, 42, 62)
+		questActionStroke.Color = Color3.fromRGB(112, 118, 152)
+		questMiniTracker.Text = string.format("Квест %d: %d/%d (%s)", questIndex, questProgress, q.Target, q.Title)
+		questBtnStroke.Color = Color3.fromRGB(224, 178, 56)
+	end
+end
 
 local function refreshShopUI()
 	local eqSpec = Config.DART_TYPES[equippedDart]
@@ -631,6 +1129,43 @@ local function refreshShopUI()
 			ui.Stroke.Color = if dartId == "Strong" then Color3.fromRGB(224, 174, 52) else Color3.fromRGB(64, 68, 96)
 		end
 	end
+
+	-- Обновляем карточки Инвентаря (включая Прокачанный дротик и Лук Босса Енота)
+	for _, dartId in ipairs(Config.INVENTORY_ORDER) do
+		local spec = Config.DART_TYPES[dartId]
+		local ui = invCards[dartId]
+		if not ui then
+			continue
+		end
+		local isUnlocked = unlockedDarts[dartId] == true
+		local isEquipped = equippedDart == dartId
+
+		if isEquipped then
+			ui.ActionBtn.Text = "Надето"
+			ui.ActionBtn.BackgroundColor3 = Color3.fromRGB(34, 96, 62)
+			ui.ActionStroke.Color = Color3.fromRGB(98, 224, 148)
+			ui.Stroke.Color = Color3.fromRGB(98, 224, 148)
+		elseif isUnlocked then
+			ui.ActionBtn.Text = "Надеть"
+			ui.ActionBtn.BackgroundColor3 = Color3.fromRGB(52, 46, 86)
+			ui.ActionStroke.Color = Color3.fromRGB(168, 134, 242)
+			ui.Stroke.Color = if dartId == "Bow" then Color3.fromRGB(246, 206, 68) else Color3.fromRGB(94, 98, 136)
+		elseif dartId == "Bow" then
+			local doneCount = math.min(questIndex - 1, #Config.QUESTS)
+			ui.ActionBtn.Text = string.format("Квесты Енота: %d/10", doneCount)
+			ui.ActionBtn.BackgroundColor3 = Color3.fromRGB(46, 36, 24)
+			ui.ActionStroke.Color = Color3.fromRGB(224, 178, 56)
+			ui.Stroke.Color = Color3.fromRGB(152, 118, 44)
+		else
+			local canAfford = currentCoins >= spec.Price
+			ui.ActionBtn.Text = string.format("Купить (%d)", spec.Price)
+			ui.ActionBtn.BackgroundColor3 = if canAfford then Color3.fromRGB(132, 92, 24) else Color3.fromRGB(34, 32, 44)
+			ui.ActionStroke.Color = if canAfford then Color3.fromRGB(242, 198, 68) else Color3.fromRGB(86, 76, 88)
+			ui.Stroke.Color = Color3.fromRGB(56, 60, 84)
+		end
+	end
+
+	refreshQuestUI()
 end
 
 -- === ВЕРХНИЙ ЦЕНТР: УРОВЕНЬ, КОМБО, ПОЛОСКА TRIAL / BOSS ===
@@ -1134,8 +1669,39 @@ gameEventRemote.OnClientEvent:Connect(function(eventType: string, payload: any)
 		if typeof(data.Combo) == "number" then
 			updateComboUI(data.Combo)
 		end
+		if typeof(data.QuestIndex) == "number" then
+			questIndex = data.QuestIndex
+		end
+		if typeof(data.QuestActive) == "boolean" then
+			questActive = data.QuestActive
+		end
+		if typeof(data.QuestProgress) == "number" then
+			questProgress = data.QuestProgress
+		end
 		applyModeState(data)
 		refreshShopUI()
+	elseif eventType == "QuestUpdate" then
+		if typeof(data.QuestIndex) == "number" then
+			questIndex = data.QuestIndex
+		end
+		if typeof(data.QuestActive) == "boolean" then
+			questActive = data.QuestActive
+		end
+		if typeof(data.QuestProgress) == "number" then
+			questProgress = data.QuestProgress
+		end
+		refreshQuestUI()
+		if data.JustCompleted == true then
+			SoundManager.Play("CoinPickup")
+			showCenterBanner("КВЕСТ ВЫПОЛНЕН!", "Открой «Квесты Босса Енотов» и забери награду!", Color3.fromRGB(246, 208, 72), 1.8)
+		end
+	elseif eventType == "QuestClaimed" then
+		SoundManager.Play("CoinPickup")
+		local rew = (data.RewardCoins :: number?) or 60
+		showCenterBanner("НАГРАДА ПОЛУЧЕНА!", string.format("+%d монет • Доступен следующий квест Енота!", rew), Color3.fromRGB(115, 236, 162), 1.6)
+	elseif eventType == "BowUnlocked" then
+		SoundManager.Play("LevelComplete")
+		showCenterBanner("ТЫ ДОСТОИН ЧЕГО-ТО ЛУЧШЕГО!", "Босс Енот подарил тебе ЛУК (3 HP)! Он уже в Инвентаре!", Color3.fromRGB(248, 212, 68), 3.2)
 	elseif eventType == "ModeState" then
 		applyModeState(data)
 	elseif eventType == "ComboChanged" then
@@ -1226,7 +1792,7 @@ end)
 
 -- === ОБРАБОТКА ВВОДА (блокируется, когда открыт Магазин или клик по UI) ===
 UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
-	if gameProcessed or isShopOpen then
+	if gameProcessed or isAnyModalOpen() then
 		return
 	end
 
@@ -1250,7 +1816,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 end)
 
 UserInputService.InputChanged:Connect(function(input: InputObject)
-	if not isPointerDown or isShopOpen then
+	if not isPointerDown or isAnyModalOpen() then
 		return
 	end
 
@@ -1286,14 +1852,14 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 		return
 	end
 
-	local shouldFire = isAimActive and not isShopOpen
+	local shouldFire = isAimActive and not isAnyModalOpen()
 	isPointerDown = false
 	isAimActive = false
 	activeTouchInput = nil
 	setPreviewVisible(false)
 
 	if shouldFire then
-		if equippedDart == "Strong" then
+		if equippedDart == "Strong" or equippedDart == "Bow" then
 			SoundManager.Play("StrongThrow")
 		else
 			SoundManager.Play("ThrowWhoosh")
@@ -1329,7 +1895,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 		camera.CFrame = CFrame.lookAt(Config.CAMERA_POSITION + shakeOffset, Config.CAMERA_LOOK_AT + shakeOffset * 0.5)
 	end
 
-	if isAimActive and not isShopOpen then
+	if isAimActive and not isAnyModalOpen() then
 		if activeTouchInput == nil then
 			local pos = UserInputService:GetMouseLocation()
 			targetAimVelocity = computeVelocityFromScreen(pos.X, pos.Y, true)
