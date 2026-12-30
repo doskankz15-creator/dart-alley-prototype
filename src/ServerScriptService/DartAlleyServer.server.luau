@@ -4,12 +4,10 @@
 	Путь в Roblox Studio: ServerScriptService/DartAlleyServer
 
 	Серверная логика 2.5D-игры "Dart Alley":
-	- Этап 1: Тёмная неоновая аркадная арена (Workspace.GameArena), кирпичная стена,
-	  неоновая вывеска "DART ALLEY", тёплые подвесные лампы, объёмные мишени с кольцами
-	  и Bullseye, плавное осыпание башни через TweenService, объёмная шестерёнка.
-	- Этап 4: Особые блоки (Normal, Armored, Explosive, Jackpot), комбо x1..x5 и волны.
-	- Этап 5: Магазин 5 дротиков (Basic, Triple, Piercing, Explosive, Ricochet),
-	  режимы Score Trial и Boss Trial, сохранение через DataStoreService (в pcall).
+	- Строгое комфортное освещение (без пересветов, 1 BloomEffect, без больших Neon-блоков).
+	- Многослойные мишени с тёмной металлической рамкой, утопленной гранью, кольцами и HP-полоской.
+	- Объёмная 3D-модель дротика (включая "Сильный дротик" за 100 монет с уроном 2 HP).
+	- Безопасная серверная покупка/экипировка дротиков и сохранение в DataStoreService (pcall).
 ]]
 
 local Players = game:GetService("Players")
@@ -18,12 +16,11 @@ local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local TweenService = game:GetService("TweenService")
 local DataStoreService = game:GetService("DataStoreService")
-local HttpService = game:GetService("HttpService")
 local Debris = game:GetService("Debris")
 
 local Config = require(ReplicatedStorage:WaitForChild("DartAlleyConfig"))
 
--- DataStore (безопасная обёртка в pcall для работы в Studio без API Access)
+-- DataStore в pcall (безопасно в Studio без API Access)
 local dataStore: DataStore? = nil
 do
 	local ok, store = pcall(function()
@@ -34,7 +31,6 @@ do
 	end
 end
 
--- Создаём RemoteEvent'ы в ReplicatedStorage/DartAlleyRemotes
 local remotesFolder = ReplicatedStorage:FindFirstChild("DartAlleyRemotes") :: Folder?
 if not remotesFolder then
 	remotesFolder = Instance.new("Folder")
@@ -43,9 +39,9 @@ if not remotesFolder then
 end
 
 local function getOrCreateRemote(name: string): RemoteEvent
-	local existing = remotesFolder:FindFirstChild(name)
-	if existing and existing:IsA("RemoteEvent") then
-		return existing
+	local existingRemote = remotesFolder:FindFirstChild(name)
+	if existingRemote and existingRemote:IsA("RemoteEvent") then
+		return existingRemote
 	end
 	local remote = Instance.new("RemoteEvent")
 	remote.Name = name
@@ -60,7 +56,6 @@ local resetRoundRemote = getOrCreateRemote("ResetRound")
 local saveSettingsRemote = getOrCreateRemote("SaveSettings")
 local gameEventRemote = getOrCreateRemote("GameEvent")
 
--- Типы состояния игрока и объектов
 type PlayerProfile = {
 	Coins: number,
 	Level: number,
@@ -85,6 +80,7 @@ type TowerSegmentEntry = {
 type ActiveDart = {
 	Owner: Player,
 	DartType: Config.DartTypeId,
+	Damage: number,
 	Model: Model,
 	Origin: Vector3,
 	Velocity: Vector3,
@@ -99,7 +95,6 @@ type ActiveDart = {
 	LastPos: Vector3,
 }
 
--- Состояние арены (всё строго внутри Workspace.GameArena)
 local arenaFolder: Folder
 local gearModel: Model
 local gearPivot: BasePart
@@ -128,7 +123,6 @@ local profiles: { [Player]: PlayerProfile } = {}
 local lastThrowTime: { [Player]: number } = {}
 local lastActionTime: { [Player]: number } = {}
 
--- Вспомогательная функция создания детали
 local function makePart(props: {
 	Name: string,
 	Size: Vector3,
@@ -161,7 +155,6 @@ local function makePart(props: {
 	return part
 end
 
--- Плавное перемещение модели через TweenService (без физических багов)
 local function tweenModelPivot(model: Model, targetCFrame: CFrame, duration: number, style: Enum.EasingStyle)
 	local cfVal = Instance.new("CFrameValue")
 	cfVal.Value = model:GetPivot()
@@ -182,7 +175,6 @@ local function tweenModelPivot(model: Model, targetCFrame: CFrame, duration: num
 	tween:Play()
 end
 
--- Эффект частиц (искры шестерёнки, взрыв, золотой фонтан джекпота, попадание)
 local function spawnBurstEffect(
 	position: Vector3,
 	color1: Color3,
@@ -202,53 +194,61 @@ local function spawnBurstEffect(
 
 	local emitter = Instance.new("ParticleEmitter")
 	emitter.Color = ColorSequence.new(color1, color2)
-	emitter.LightEmission = 1
+	emitter.LightEmission = 0.75
 	emitter.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, sizeStart or 0.55),
+		NumberSequenceKeypoint.new(0, sizeStart or 0.48),
 		NumberSequenceKeypoint.new(1, 0),
 	})
-	emitter.Lifetime = NumberRange.new(0.25, 0.65)
+	emitter.Lifetime = NumberRange.new(0.22, 0.58)
 	emitter.Speed = speedRange
 	emitter.SpreadAngle = Vector2.new(180, 180)
 	emitter.Rate = 0
 	emitter.Parent = fxPart
 
 	emitter:Emit(count)
-	Debris:AddItem(fxPart, 1.1)
+	Debris:AddItem(fxPart, 1.0)
 end
 
--- Настройка тёмной неоновой аркадной атмосферы (Этап 1)
+-- === 1. СТРОГИЕ ЛИМИТЫ ОСВЕЩЕНИЯ (комфортно для глаз, без пересветов) ===
 local function setupLighting()
-	Lighting.ClockTime = 2.0
-	Lighting.Brightness = 1.4
-	Lighting.Ambient = Color3.fromRGB(28, 26, 44)
-	Lighting.OutdoorAmbient = Color3.fromRGB(22, 22, 38)
+	Lighting.ClockTime = 0
+	Lighting.Brightness = 0.6
+	Lighting.ExposureCompensation = -0.35
+	Lighting.Ambient = Color3.fromRGB(22, 20, 30)
+	Lighting.OutdoorAmbient = Color3.fromRGB(15, 15, 22)
 	Lighting.GlobalShadows = true
+	Lighting.ColorShift_Top = Color3.fromRGB(0, 0, 0)
+	Lighting.ColorShift_Bottom = Color3.fromRGB(0, 0, 0)
 	Lighting.FogEnd = 10000
 
-	local bloom = Lighting:FindFirstChild("DartAlleyBloom") :: BloomEffect?
+	-- Удаляем все дубликаты BloomEffect и отключаем SunRays/DepthOfField
+	local keptBloom: BloomEffect? = nil
+	for _, child in ipairs(Lighting:GetChildren()) do
+		if child:IsA("BloomEffect") then
+			if not keptBloom then
+				keptBloom = child
+			else
+				child:Destroy()
+			end
+		elseif child:IsA("SunRaysEffect") or child:IsA("DepthOfFieldEffect") then
+			child.Enabled = false
+		elseif child:IsA("ColorCorrectionEffect") then
+			child.Enabled = false
+		end
+	end
+
+	local bloom = keptBloom
 	if not bloom then
 		bloom = Instance.new("BloomEffect")
-		bloom.Name = "DartAlleyBloom"
 		bloom.Parent = Lighting
 	end
-	bloom.Intensity = 0.28
-	bloom.Size = 20
-	bloom.Threshold = 1.35
-
-	local cc = Lighting:FindFirstChild("DartAlleyColorCorrection") :: ColorCorrectionEffect?
-	if not cc then
-		cc = Instance.new("ColorCorrectionEffect")
-		cc.Name = "DartAlleyColorCorrection"
-		cc.Parent = Lighting
-	end
-	cc.Brightness = 0.02
-	cc.Contrast = 0.14
-	cc.Saturation = 0.16
-	cc.TintColor = Color3.fromRGB(246, 242, 255)
+	bloom.Name = "DartAlleyBloom"
+	bloom.Enabled = true
+	bloom.Intensity = 0.15
+	bloom.Size = 14
+	bloom.Threshold = 1.8
 end
 
--- Отправка полного состояния игрока на клиент
 local function syncProfileToClient(player: Player)
 	local p = profiles[player]
 	if not p then
@@ -302,7 +302,6 @@ local function broadcastModeState()
 	end
 end
 
--- Загрузка и сохранение прогресса через DataStoreService (в pcall)
 local function loadPlayerProfile(player: Player): PlayerProfile
 	local profile: PlayerProfile = {
 		Coins = 0,
@@ -361,7 +360,6 @@ local function savePlayerProfile(player: Player)
 	end)
 end
 
--- Добавление монет игроку
 local function addCoins(player: Player, amount: number)
 	local p = profiles[player]
 	if not p or amount == 0 then
@@ -378,7 +376,6 @@ local function addCoins(player: Player, amount: number)
 	end
 end
 
--- Обновление комбо игрока
 local function setCombo(player: Player, newCombo: number)
 	local p = profiles[player]
 	if not p then
@@ -392,7 +389,7 @@ local function setCombo(player: Player, newCombo: number)
 	end
 end
 
--- Обновляет визуальное состояние HP на сегменте башни
+-- Обновляет читаемую полоску HP и цифру здоровья на сегменте башни
 local function updateSegmentVisual(entry: TowerSegmentEntry)
 	local body = entry.Body
 	if not body.Parent then
@@ -400,18 +397,29 @@ local function updateSegmentVisual(entry: TowerSegmentEntry)
 	end
 	local gui = body:FindFirstChild("TargetFace") :: SurfaceGui?
 	if gui then
-		local hpLabel = gui:FindFirstChild("HpLabel", true) :: TextLabel?
-		if hpLabel then
+		local hpHolder = gui:FindFirstChild("HpHolder", true) :: Frame?
+		if hpHolder then
 			if entry.MaxHP > 1 then
-				hpLabel.Visible = true
-				hpLabel.Text = tostring(entry.HP)
+				hpHolder.Visible = true
+				local hpText = hpHolder:FindFirstChild("HpText") :: TextLabel?
+				local barFill = hpHolder:FindFirstChild("BarBg") and hpHolder.BarBg:FindFirstChild("BarFill") :: Frame?
+				if hpText then
+					hpText.Text = string.format("%d/%d HP", math.max(0, entry.HP), entry.MaxHP)
+				end
+				if barFill then
+					local ratio = math.clamp(entry.HP / math.max(1, entry.MaxHP), 0, 1)
+					barFill.Size = UDim2.fromScale(ratio, 1)
+					barFill.BackgroundColor3 = if ratio <= 0.35
+						then Color3.fromRGB(235, 76, 76)
+						elseif ratio <= 0.7 then Color3.fromRGB(242, 194, 58)
+						else Color3.fromRGB(82, 212, 134)
+				end
 			else
-				hpLabel.Visible = false
+				hpHolder.Visible = false
 			end
 		end
 	end
 
-	-- Бронированный блок тускнеет и показывает трещину при получении урона
 	if entry.BlockType == "Armored" and entry.HP < entry.MaxHP then
 		local spec = Config.BLOCK_TYPES.Armored
 		local ratio = entry.HP / math.max(1, entry.MaxHP)
@@ -423,7 +431,7 @@ local function updateSegmentVisual(entry: TowerSegmentEntry)
 	end
 end
 
--- Создаёт детализированный сегмент-мишень с объёмной рамкой, концентрическими кольцами и Bullseye
+-- Многослойный сегмент-мишень: тёмная металлическая рамка, утопленная лицевая часть, кольца и Bullseye
 local function createTargetSegment(
 	index: number,
 	blockType: Config.BlockTypeId,
@@ -437,10 +445,11 @@ local function createTargetSegment(
 	local model = Instance.new("Model")
 	model.Name = string.format("Target_%d_%s", index, blockType)
 
-	local bodyHeight = height - 0.16
+	local bodyHeight = height - 0.18
+	-- Утопленная лицевая часть сегмента (матовый/металлический материал, НЕ Neon!)
 	local body = makePart({
 		Name = "Body",
-		Size = Vector3.new(Config.TOWER_WIDTH, bodyHeight, Config.TOWER_DEPTH),
+		Size = Vector3.new(Config.TOWER_WIDTH - 0.25, bodyHeight - 0.2, Config.TOWER_DEPTH - 0.35),
 		CFrame = CFrame.new(Config.TOWER_X, centerY, Config.PLAY_PLANE_Z),
 		Color = spec.Color,
 		Material = spec.Material,
@@ -448,51 +457,68 @@ local function createTargetSegment(
 	})
 	model.PrimaryPart = body
 
-	-- Объёмная рамка/ободок вокруг сегмента
-	local rimColor = if blockType == "Armored" then Color3.fromRGB(165, 182, 206) else spec.AccentColor
-	local rimMat = if blockType == "Armored" then Enum.Material.DiamondPlate else Enum.Material.Neon
-	local rimThickness = if blockType == "Armored" then 0.28 else 0.16
+	-- Тёмная металлическая многослойная рамка вокруг утопленной грани
+	local frameColor = Color3.fromRGB(34, 38, 50)
+	local frameMat = Enum.Material.Metal
+	local frameThick = 0.26
+	local frontZ = Config.PLAY_PLANE_Z + Config.TOWER_DEPTH * 0.5 - 0.08
 
 	makePart({
-		Name = "TopRim",
-		Size = Vector3.new(Config.TOWER_WIDTH + 0.22, rimThickness, Config.TOWER_DEPTH + 0.22),
-		CFrame = CFrame.new(Config.TOWER_X, centerY + bodyHeight * 0.5 - rimThickness * 0.4, Config.PLAY_PLANE_Z),
-		Color = rimColor,
-		Material = rimMat,
+		Name = "FrameTop",
+		Size = Vector3.new(Config.TOWER_WIDTH + 0.16, frameThick, Config.TOWER_DEPTH + 0.1),
+		CFrame = CFrame.new(Config.TOWER_X, centerY + bodyHeight * 0.5 - frameThick * 0.35, Config.PLAY_PLANE_Z),
+		Color = frameColor,
+		Material = frameMat,
 		CanCollide = false,
-		CastShadow = false,
 		Parent = model,
 	})
 	makePart({
-		Name = "BottomRim",
-		Size = Vector3.new(Config.TOWER_WIDTH + 0.22, rimThickness, Config.TOWER_DEPTH + 0.22),
-		CFrame = CFrame.new(Config.TOWER_X, centerY - bodyHeight * 0.5 + rimThickness * 0.4, Config.PLAY_PLANE_Z),
-		Color = rimColor,
-		Material = rimMat,
+		Name = "FrameBottom",
+		Size = Vector3.new(Config.TOWER_WIDTH + 0.16, frameThick, Config.TOWER_DEPTH + 0.1),
+		CFrame = CFrame.new(Config.TOWER_X, centerY - bodyHeight * 0.5 + frameThick * 0.35, Config.PLAY_PLANE_Z),
+		Color = frameColor,
+		Material = frameMat,
 		CanCollide = false,
-		CastShadow = false,
+		Parent = model,
+	})
+	makePart({
+		Name = "FrameLeft",
+		Size = Vector3.new(frameThick, bodyHeight, Config.TOWER_DEPTH + 0.05),
+		CFrame = CFrame.new(Config.TOWER_X - Config.TOWER_WIDTH * 0.5 + frameThick * 0.2, centerY, Config.PLAY_PLANE_Z),
+		Color = frameColor,
+		Material = frameMat,
+		CanCollide = false,
+		Parent = model,
+	})
+	makePart({
+		Name = "FrameRight",
+		Size = Vector3.new(frameThick, bodyHeight, Config.TOWER_DEPTH + 0.05),
+		CFrame = CFrame.new(Config.TOWER_X + Config.TOWER_WIDTH * 0.5 - frameThick * 0.2, centerY, Config.PLAY_PLANE_Z),
+		Color = frameColor,
+		Material = frameMat,
+		CanCollide = false,
 		Parent = model,
 	})
 
-	-- Боковая неоновая подсветка граней со стороны игрока (-X)
+	-- Тонкая декоративная неоновая полоска (толщина 0.12 — строго в лимите!)
 	makePart({
-		Name = "LeftNeonEdge",
-		Size = Vector3.new(0.18, bodyHeight * 0.72, Config.TOWER_DEPTH * 0.55),
-		CFrame = CFrame.new(Config.TOWER_X - Config.TOWER_WIDTH * 0.5 - 0.04, centerY, Config.PLAY_PLANE_Z),
-		Color = Color3.fromRGB(255, 224, 92),
+		Name = "ThinAccentStrip",
+		Size = Vector3.new(0.12, bodyHeight * 0.68, 0.12),
+		CFrame = CFrame.new(Config.TOWER_X - Config.TOWER_WIDTH * 0.5 - 0.04, centerY, frontZ - 0.2),
+		Color = spec.AccentColor,
 		Material = Enum.Material.Neon,
 		CanCollide = false,
 		CastShadow = false,
 		Parent = model,
 	})
 
-	-- Центральная объёмная точка "яблочка" (Bullseye) на передней грани (+Z) и левой грани (-X)
+	-- Крошечный контрастный центр "яблочка" (Bullseye)
 	makePart({
-		Name = "BullseyeFront",
-		Size = Vector3.new(0.18, 0.88, 0.88),
-		CFrame = CFrame.new(Config.TOWER_X, centerY, Config.PLAY_PLANE_Z + Config.TOWER_DEPTH * 0.5 + 0.05)
+		Name = "BullseyeDot",
+		Size = Vector3.new(0.14, 0.62, 0.62),
+		CFrame = CFrame.new(Config.TOWER_X, centerY, Config.PLAY_PLANE_Z + (Config.TOWER_DEPTH - 0.35) * 0.5 + 0.06)
 			* CFrame.Angles(0, math.rad(90), 0),
-		Color = Color3.fromRGB(255, 224, 62),
+		Color = Color3.fromRGB(245, 204, 62),
 		Material = Enum.Material.Neon,
 		Shape = Enum.PartType.Cylinder,
 		CanCollide = false,
@@ -500,14 +526,14 @@ local function createTargetSegment(
 		Parent = model,
 	})
 
-	-- Декоративная линия трещины для бронированного блока (появляется при уроне)
+	-- Трещина для бронированного блока
 	if blockType == "Armored" then
 		makePart({
 			Name = "CrackLine",
-			Size = Vector3.new(2.8, 0.16, 0.12),
-			CFrame = CFrame.new(Config.TOWER_X, centerY + 0.25, Config.PLAY_PLANE_Z + Config.TOWER_DEPTH * 0.5 + 0.08)
-				* CFrame.Angles(0, 0, math.rad(28)),
-			Color = Color3.fromRGB(18, 22, 30),
+			Size = Vector3.new(2.6, 0.14, 0.08),
+			CFrame = CFrame.new(Config.TOWER_X, centerY + 0.28, Config.PLAY_PLANE_Z + (Config.TOWER_DEPTH - 0.35) * 0.5 + 0.08)
+				* CFrame.Angles(0, 0, math.rad(26)),
+			Color = Color3.fromRGB(16, 18, 24),
 			Material = Enum.Material.SmoothPlastic,
 			CanCollide = false,
 			CastShadow = false,
@@ -516,13 +542,13 @@ local function createTargetSegment(
 		})
 	end
 
-	-- Концентрические кольца дартс-мишени на передней грани (+Z, обращённой к камере)
+	-- Концентрические кольца дартс-мишени и читаемая полоска HP на передней грани
 	local surfaceGui = Instance.new("SurfaceGui")
 	surfaceGui.Name = "TargetFace"
 	surfaceGui.Face = Enum.NormalId.Front
 	surfaceGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	surfaceGui.PixelsPerStud = 40
-	surfaceGui.LightInfluence = 0.2
+	surfaceGui.PixelsPerStud = 42
+	surfaceGui.LightInfluence = 0.55
 	surfaceGui.Parent = body
 
 	local ringHolder = Instance.new("Frame")
@@ -530,13 +556,12 @@ local function createTargetSegment(
 	ringHolder.BackgroundTransparency = 1
 	ringHolder.Parent = surfaceGui
 
-	-- Внешнее и внутреннее кольца мишени
-	for ringIdx, scaleVal in ipairs({ 0.86, 0.56 }) do
+	for ringIdx, scaleVal in ipairs({ 0.84, 0.54 }) do
 		local ring = Instance.new("Frame")
 		ring.Name = "Ring_" .. tostring(ringIdx)
 		ring.AnchorPoint = Vector2.new(0.5, 0.5)
 		ring.Position = UDim2.fromScale(0.5, 0.5)
-		ring.Size = UDim2.fromScale(scaleVal * (bodyHeight / Config.TOWER_WIDTH), scaleVal)
+		ring.Size = UDim2.fromScale(scaleVal * ((bodyHeight - 0.2) / (Config.TOWER_WIDTH - 0.25)), scaleVal)
 		ring.BackgroundTransparency = 1
 		ring.Parent = ringHolder
 
@@ -547,37 +572,68 @@ local function createTargetSegment(
 		local stroke = Instance.new("UIStroke")
 		stroke.Color = spec.RingColor
 		stroke.Thickness = if ringIdx == 1 then 4 else 3
-		stroke.Transparency = 0.12
+		stroke.Transparency = 0.18
 		stroke.Parent = ring
 	end
 
-	-- Специальный значок / цифра HP на блоке
-	local badge = Instance.new("TextLabel")
-	badge.Name = "HpLabel"
-	badge.AnchorPoint = Vector2.new(0.5, 0.5)
-	badge.Position = UDim2.fromScale(0.5, 0.5)
-	badge.Size = UDim2.fromScale(0.45, 0.55)
-	badge.BackgroundTransparency = 1
-	badge.Font = Enum.Font.GothamBlack
-	badge.TextScaled = true
-	badge.TextColor3 = Color3.fromRGB(255, 255, 255)
-	badge.TextStrokeColor3 = Color3.fromRGB(16, 18, 28)
-	badge.TextStrokeTransparency = 0.15
-	badge.Text = tostring(maxHp)
-	badge.Visible = maxHp > 1
-	badge.Parent = ringHolder
+	-- Блок отображения HP (для всех сегментов с MaxHP > 1)
+	local hpHolder = Instance.new("Frame")
+	hpHolder.Name = "HpHolder"
+	hpHolder.AnchorPoint = Vector2.new(0.5, 1)
+	hpHolder.Position = UDim2.fromScale(0.5, 0.94)
+	hpHolder.Size = UDim2.fromScale(0.76, 0.34)
+	hpHolder.BackgroundColor3 = Color3.fromRGB(16, 18, 28)
+	hpHolder.BackgroundTransparency = 0.2
+	hpHolder.Visible = maxHp > 1
+	hpHolder.Parent = ringHolder
+	local hpCorner = Instance.new("UICorner")
+	hpCorner.CornerRadius = UDim.new(0, 6)
+	hpCorner.Parent = hpHolder
 
-	-- Пометка особого блока (TNT / x5)
+	local hpText = Instance.new("TextLabel")
+	hpText.Name = "HpText"
+	hpText.Size = UDim2.fromScale(1, 0.58)
+	hpText.BackgroundTransparency = 1
+	hpText.Font = Enum.Font.GothamBlack
+	hpText.TextScaled = true
+	hpText.TextColor3 = Color3.fromRGB(245, 248, 255)
+	hpText.TextStrokeColor3 = Color3.fromRGB(10, 12, 18)
+	hpText.TextStrokeTransparency = 0.1
+	hpText.Text = string.format("%d/%d HP", maxHp, maxHp)
+	hpText.Parent = hpHolder
+
+	local barBg = Instance.new("Frame")
+	barBg.Name = "BarBg"
+	barBg.Size = UDim2.new(1, -12, 0, 8)
+	barBg.Position = UDim2.new(0, 6, 1, -11)
+	barBg.BackgroundColor3 = Color3.fromRGB(36, 40, 56)
+	barBg.BorderSizePixel = 0
+	barBg.Parent = hpHolder
+	local bCorner = Instance.new("UICorner")
+	bCorner.CornerRadius = UDim.new(1, 0)
+	bCorner.Parent = barBg
+
+	local barFill = Instance.new("Frame")
+	barFill.Name = "BarFill"
+	barFill.Size = UDim2.fromScale(1, 1)
+	barFill.BackgroundColor3 = Color3.fromRGB(82, 212, 134)
+	barFill.BorderSizePixel = 0
+	barFill.Parent = barBg
+	local bfCorner = Instance.new("UICorner")
+	bfCorner.CornerRadius = UDim.new(1, 0)
+	bfCorner.Parent = barFill
+
 	if blockType == "Explosive" or blockType == "Jackpot" then
 		local tag = Instance.new("TextLabel")
 		tag.AnchorPoint = Vector2.new(0.5, 0)
-		tag.Position = UDim2.fromScale(0.5, 0.04)
-		tag.Size = UDim2.fromScale(0.8, 0.28)
+		tag.Position = UDim2.fromScale(0.5, 0.05)
+		tag.Size = UDim2.fromScale(0.75, 0.25)
 		tag.BackgroundTransparency = 1
 		tag.Font = Enum.Font.GothamBlack
 		tag.TextScaled = true
-		tag.TextColor3 = Color3.fromRGB(255, 245, 190)
-		tag.TextStrokeTransparency = 0.2
+		tag.TextColor3 = Color3.fromRGB(248, 232, 178)
+		tag.TextStrokeColor3 = Color3.fromRGB(16, 14, 22)
+		tag.TextStrokeTransparency = 0.15
 		tag.Text = if blockType == "Explosive" then "BOOM" else "x5 GOLD"
 		tag.Parent = ringHolder
 	end
@@ -600,7 +656,6 @@ local function createTargetSegment(
 	return entry
 end
 
--- Плавное осыпание оставшихся верхних сегментов вниз через TweenService
 local function collapseTowerSegments()
 	local currentY = Config.FLOOR_Y + 1.3
 	for _, entry in ipairs(towerSegments) do
@@ -620,27 +675,26 @@ local function collapseTowerSegments()
 	end
 end
 
--- Сборка башни для обычного режима или Score Trial
 local function buildTowerForWave(level: number)
 	towerFolder:ClearAllChildren()
 	table.clear(towerSegments)
 	bossModel = nil
 	bossBody = nil
 
-	-- Индустриальный пьедестал под башней
 	makePart({
 		Name = "TowerPedestal",
-		Size = Vector3.new(Config.TOWER_WIDTH + 2.4, 1.2, Config.TOWER_DEPTH + 2.4),
+		Size = Vector3.new(Config.TOWER_WIDTH + 2.2, 1.2, Config.TOWER_DEPTH + 2.2),
 		CFrame = CFrame.new(Config.TOWER_X, Config.FLOOR_Y + 0.6, Config.PLAY_PLANE_Z),
-		Color = Color3.fromRGB(36, 40, 56),
-		Material = Enum.Material.DiamondPlate,
+		Color = Color3.fromRGB(36, 38, 48),
+		Material = Enum.Material.Metal,
 		Parent = towerFolder,
 	})
+	-- Тонкая декоративная полоска (0.14)
 	makePart({
-		Name = "TowerPedestalNeon",
-		Size = Vector3.new(Config.TOWER_WIDTH + 2.6, 0.2, Config.TOWER_DEPTH + 2.6),
-		CFrame = CFrame.new(Config.TOWER_X, Config.FLOOR_Y + 1.22, Config.PLAY_PLANE_Z),
-		Color = Color3.fromRGB(0, 224, 255),
+		Name = "TowerPedestalTrim",
+		Size = Vector3.new(Config.TOWER_WIDTH + 2.3, 0.14, Config.TOWER_DEPTH + 2.3),
+		CFrame = CFrame.new(Config.TOWER_X, Config.FLOOR_Y + 1.2, Config.PLAY_PLANE_Z),
+		Color = Color3.fromRGB(215, 168, 56),
 		Material = Enum.Material.Neon,
 		CanCollide = false,
 		CastShadow = false,
@@ -657,7 +711,7 @@ local function buildTowerForWave(level: number)
 	end
 end
 
--- Сборка большой неоновой мишени-босса для Boss Trial (Этап 5)
+-- Мишень-босс в матово-металлическом стиле с тонким неоновым Bullseye
 local function buildBossTarget()
 	towerFolder:ClearAllChildren()
 	table.clear(towerSegments)
@@ -669,22 +723,21 @@ local function buildBossTarget()
 	local bossCenter = Vector3.new(Config.TOWER_X, 11.5, Config.PLAY_PLANE_Z)
 	local body = makePart({
 		Name = "BossBody",
-		Size = Vector3.new(3.2, 11.5, 11.5),
+		Size = Vector3.new(3.0, 11.6, 11.6),
 		CFrame = CFrame.new(bossCenter) * CFrame.Angles(0, math.rad(90), 0),
-		Color = Color3.fromRGB(48, 22, 72),
-		Material = Enum.Material.SmoothPlastic,
+		Color = Color3.fromRGB(36, 30, 48),
+		Material = Enum.Material.Metal,
 		Shape = Enum.PartType.Cylinder,
 		Parent = model,
 	})
 	body:SetAttribute("IsBossTarget", true)
 	model.PrimaryPart = body
 
-	-- Концентрические неоновые 3D-кольца мишени-босса
 	local rings = {
-		{ diam = 11.8, thick = 3.0, color = Color3.fromRGB(255, 48, 128) },
-		{ diam = 8.4, thick = 3.35, color = Color3.fromRGB(0, 232, 255) },
-		{ diam = 5.2, thick = 3.55, color = Color3.fromRGB(190, 72, 255) },
-		{ diam = 2.4, thick = 3.75, color = Color3.fromRGB(255, 214, 52) }, -- Bullseye!
+		{ diam = 11.2, thick = 3.15, color = Color3.fromRGB(162, 38, 72), mat = Enum.Material.SmoothPlastic },
+		{ diam = 8.0, thick = 3.3, color = Color3.fromRGB(34, 42, 62), mat = Enum.Material.SmoothPlastic },
+		{ diam = 4.8, thick = 3.45, color = Color3.fromRGB(186, 138, 36), mat = Enum.Material.Metal },
+		{ diam = 1.6, thick = 3.6, color = Color3.fromRGB(245, 206, 64), mat = Enum.Material.Neon },
 	}
 	for i, r in ipairs(rings) do
 		local ringPart = makePart({
@@ -692,7 +745,7 @@ local function buildBossTarget()
 			Size = Vector3.new(r.thick, r.diam, r.diam),
 			CFrame = CFrame.new(bossCenter) * CFrame.Angles(0, math.rad(90), 0),
 			Color = r.color,
-			Material = Enum.Material.Neon,
+			Material = r.mat,
 			Shape = Enum.PartType.Cylinder,
 			CanCollide = false,
 			CastShadow = false,
@@ -707,7 +760,7 @@ local function buildBossTarget()
 	bossHp = bossMaxHp
 end
 
--- Генерация светящихся золотых монет на полу
+-- Золотые металлические монеты на полу (БЕЗ лишних PointLight и без Neon!)
 local function buildFloorCoins()
 	coinsFolder:ClearAllChildren()
 	table.clear(floorCoins)
@@ -715,10 +768,10 @@ local function buildFloorCoins()
 	for i, pos in ipairs(Config.FLOOR_COIN_POSITIONS) do
 		local coin = makePart({
 			Name = "FloorCoin_" .. tostring(i),
-			Size = Vector3.new(0.42, 2.0, 2.0),
+			Size = Vector3.new(0.42, 1.9, 1.9),
 			CFrame = CFrame.new(pos) * CFrame.Angles(0, math.rad(90), 0),
-			Color = Color3.fromRGB(255, 212, 48),
-			Material = Enum.Material.Neon,
+			Color = Color3.fromRGB(232, 180, 42),
+			Material = Enum.Material.Metal,
 			Shape = Enum.PartType.Cylinder,
 			CanCollide = false,
 			CastShadow = false,
@@ -729,28 +782,21 @@ local function buildFloorCoins()
 		coin:SetAttribute("BaseY", pos.Y)
 		coin:SetAttribute("Phase", i * 0.85)
 
-		local light = Instance.new("PointLight")
-		light.Color = Color3.fromRGB(255, 212, 48)
-		light.Brightness = 1.2
-		light.Range = 7
-		light.Parent = coin
-
 		table.insert(floorCoins, coin)
 	end
 end
 
--- Объёмная металлическая шестерёнка с 8 зубцами и направляющей рельсой
+-- Объёмная металлическая шестерёнка (матовая сталь + бронза + крошечный центр)
 local function buildGearObstacle()
 	gearModel = Instance.new("Model")
 	gearModel.Name = "GearObstacle"
 	gearModel.Parent = arenaFolder
 
-	-- Вертикальная направляющая рельса на задней стене
 	makePart({
 		Name = "GearRail",
-		Size = Vector3.new(1.1, 13, 0.8),
+		Size = Vector3.new(1.0, 13, 0.8),
 		CFrame = CFrame.new(Config.GEAR_CENTER.X, Config.GEAR_CENTER.Y, -6.2),
-		Color = Color3.fromRGB(48, 54, 70),
+		Color = Color3.fromRGB(38, 42, 54),
 		Material = Enum.Material.Metal,
 		CanCollide = false,
 		Parent = arenaFolder,
@@ -758,9 +804,9 @@ local function buildGearObstacle()
 
 	gearAxle = makePart({
 		Name = "GearAxle",
-		Size = Vector3.new(6.8, 1.4, 1.4),
+		Size = Vector3.new(6.8, 1.3, 1.3),
 		CFrame = CFrame.new(Config.GEAR_CENTER.X, Config.GEAR_CENTER.Y, -3.4) * CFrame.Angles(0, math.rad(90), 0),
-		Color = Color3.fromRGB(62, 68, 86),
+		Color = Color3.fromRGB(48, 52, 66),
 		Material = Enum.Material.Metal,
 		Shape = Enum.PartType.Cylinder,
 		CanCollide = false,
@@ -769,9 +815,9 @@ local function buildGearObstacle()
 
 	gearPivot = makePart({
 		Name = "GearHub",
-		Size = Vector3.new(1.9, Config.GEAR_RADIUS * 1.18, Config.GEAR_RADIUS * 1.18),
+		Size = Vector3.new(1.85, Config.GEAR_RADIUS * 1.16, Config.GEAR_RADIUS * 1.16),
 		CFrame = CFrame.new(Config.GEAR_CENTER) * CFrame.Angles(0, math.rad(90), 0),
-		Color = Color3.fromRGB(110, 122, 144),
+		Color = Color3.fromRGB(92, 102, 120),
 		Material = Enum.Material.DiamondPlate,
 		Shape = Enum.PartType.Cylinder,
 		Parent = gearModel,
@@ -781,9 +827,9 @@ local function buildGearObstacle()
 
 	local ring = makePart({
 		Name = "GearRim",
-		Size = Vector3.new(2.15, Config.GEAR_RADIUS * 0.78, Config.GEAR_RADIUS * 0.78),
+		Size = Vector3.new(2.1, Config.GEAR_RADIUS * 0.76, Config.GEAR_RADIUS * 0.76),
 		CFrame = CFrame.new(Config.GEAR_CENTER) * CFrame.Angles(0, math.rad(90), 0),
-		Color = Color3.fromRGB(196, 142, 64),
+		Color = Color3.fromRGB(168, 122, 54),
 		Material = Enum.Material.Metal,
 		Shape = Enum.PartType.Cylinder,
 		Parent = gearModel,
@@ -792,10 +838,10 @@ local function buildGearObstacle()
 
 	local core = makePart({
 		Name = "GearCore",
-		Size = Vector3.new(2.38, 1.9, 1.9),
+		Size = Vector3.new(2.3, 1.3, 1.3),
 		CFrame = CFrame.new(Config.GEAR_CENTER) * CFrame.Angles(0, math.rad(90), 0),
-		Color = Color3.fromRGB(255, 138, 42),
-		Material = Enum.Material.Neon,
+		Color = Color3.fromRGB(224, 134, 48),
+		Material = Enum.Material.Metal,
 		Shape = Enum.PartType.Cylinder,
 		Parent = gearModel,
 	})
@@ -807,9 +853,9 @@ local function buildGearObstacle()
 		local offset = Vector3.new(math.cos(angle), math.sin(angle), 0) * (Config.GEAR_RADIUS * 0.74)
 		local tooth = makePart({
 			Name = "GearTooth_" .. tostring(i),
-			Size = Vector3.new(2.4, 1.35, 2.0),
+			Size = Vector3.new(2.35, 1.3, 1.95),
 			CFrame = CFrame.new(Config.GEAR_CENTER + offset) * CFrame.Angles(0, 0, angle),
-			Color = Color3.fromRGB(158, 170, 194),
+			Color = Color3.fromRGB(128, 138, 158),
 			Material = Enum.Material.Metal,
 			Parent = gearModel,
 		})
@@ -817,7 +863,7 @@ local function buildGearObstacle()
 	end
 end
 
--- Тёмная индустриальная кирпичная стена, подвесные жёлтые лампы и неоновая вывеска "DART ALLEY"
+-- Тёмно-кирпичная стена с объёмными балками, 3 подвесными лампами и аккуратной вывеской DART ALLEY
 local function buildArcadeBackdrop(parent: Instance)
 	local wallFolder = Instance.new("Folder")
 	wallFolder.Name = "ArcadeBackdrop"
@@ -825,85 +871,89 @@ local function buildArcadeBackdrop(parent: Instance)
 
 	local wallZ = -7.2
 
-	-- Основная тёмная кирпичная стена (полностью закрывает фон)
+	-- Фактурная тёмно-кирпичная стена (БЕЗ Neon!)
 	makePart({
 		Name = "BrickBackWall",
 		Size = Vector3.new(136, 62, 2),
 		CFrame = CFrame.new(0, 18, wallZ),
-		Color = Color3.fromRGB(30, 32, 46),
+		Color = Color3.fromRGB(40, 34, 44),
 		Material = Enum.Material.Brick,
 		CanCollide = false,
 		CastShadow = false,
 		Parent = wallFolder,
 	})
 
-	-- Индустриальные стальные колонны
+	-- Объёмные декоративные колонны и горизонтальные балки
 	for idx, xPos in ipairs({ -34, -14, 10, 32 }) do
 		makePart({
-			Name = "SteelPillar_" .. tostring(idx),
-			Size = Vector3.new(2.2, 58, 1.6),
+			Name = "SlatePillar_" .. tostring(idx),
+			Size = Vector3.new(2.2, 58, 1.8),
 			CFrame = CFrame.new(xPos, 18, wallZ + 1.1),
-			Color = Color3.fromRGB(40, 44, 62),
-			Material = Enum.Material.Metal,
+			Color = Color3.fromRGB(34, 36, 46),
+			Material = Enum.Material.Slate,
 			CanCollide = false,
 			Parent = wallFolder,
 		})
 	end
 
-	-- Верхняя потолочная балка
+	makePart({
+		Name = "WallBaseboard",
+		Size = Vector3.new(136, 2.0, 1.6),
+		CFrame = CFrame.new(0, 0.9, wallZ + 1.0),
+		Color = Color3.fromRGB(34, 30, 36),
+		Material = Enum.Material.WoodPlanks,
+		CanCollide = false,
+		Parent = wallFolder,
+	})
 	makePart({
 		Name = "CeilingBeam",
 		Size = Vector3.new(136, 2.6, 12),
 		CFrame = CFrame.new(0, Config.CEILING_Y, -1.5),
-		Color = Color3.fromRGB(26, 28, 42),
+		Color = Color3.fromRGB(24, 24, 32),
 		Material = Enum.Material.Metal,
 		CanCollide = false,
 		Parent = wallFolder,
 	})
 
-	-- Неоновые декоративные линии на стене
-	for _, strip in ipairs({
-		{ y = 3.2, color = Color3.fromRGB(162, 62, 255) },
-		{ y = 24.8, color = Color3.fromRGB(0, 212, 255) },
-	}) do
-		makePart({
-			Name = "NeonAccent_" .. tostring(strip.y),
-			Size = Vector3.new(124, 0.25, 0.25),
-			CFrame = CFrame.new(0, strip.y, wallZ + 1.15),
-			Color = strip.color,
-			Material = Enum.Material.Neon,
-			CanCollide = false,
-			CastShadow = false,
-			Parent = wallFolder,
-		})
-	end
-
-	-- Неоновая вывеска "DART ALLEY" (SurfaceGui + мягкое свечение)
-	local signBacking = makePart({
-		Name = "DartAlleySign",
-		Size = Vector3.new(22, 4.4, 0.6),
-		CFrame = CFrame.new(-1, 20.8, wallZ + 1.35),
-		Color = Color3.fromRGB(18, 16, 30),
-		Material = Enum.Material.SmoothPlastic,
+	-- Тонкая декоративная полоска вдоль стены (0.14 толщина)
+	makePart({
+		Name = "WallThinTrim",
+		Size = Vector3.new(124, 0.14, 0.14),
+		CFrame = CFrame.new(0, 2.1, wallZ + 1.25),
+		Color = Color3.fromRGB(142, 78, 210),
+		Material = Enum.Material.Neon,
 		CanCollide = false,
 		CastShadow = false,
 		Parent = wallFolder,
 	})
+
+	-- Вывеска "DART ALLEY" на тёмной деревянно-металлической табличке (без слепящего неона!)
+	local signBacking = makePart({
+		Name = "DartAlleySign",
+		Size = Vector3.new(20, 4.0, 0.7),
+		CFrame = CFrame.new(-1, 20.6, wallZ + 1.35),
+		Color = Color3.fromRGB(34, 26, 22),
+		Material = Enum.Material.WoodPlanks,
+		CanCollide = false,
+		CastShadow = false,
+		Parent = wallFolder,
+	})
+	-- Тонкая золотая металлическая рамка вокруг таблички
 	makePart({
-		Name = "SignGlowFrame",
-		Size = Vector3.new(22.5, 4.9, 0.35),
-		CFrame = CFrame.new(-1, 20.8, wallZ + 1.15),
-		Color = Color3.fromRGB(192, 62, 255),
-		Material = Enum.Material.Neon,
+		Name = "SignMetalFrame",
+		Size = Vector3.new(20.5, 4.4, 0.45),
+		CFrame = CFrame.new(-1, 20.6, wallZ + 1.15),
+		Color = Color3.fromRGB(162, 124, 48),
+		Material = Enum.Material.Metal,
 		CanCollide = false,
 		CastShadow = false,
 		Parent = signBacking,
 	})
 
 	local signGui = Instance.new("SurfaceGui")
-	signGui.Name = "NeonSignGui"
+	signGui.Name = "SignGui"
 	signGui.Face = Enum.NormalId.Front
-	signGui.LightInfluence = 0
+	signGui.LightInfluence = 0.35
 	signGui.Parent = signBacking
 
 	local signText = Instance.new("TextLabel")
@@ -912,42 +962,36 @@ local function buildArcadeBackdrop(parent: Instance)
 	signText.Font = Enum.Font.GothamBlack
 	signText.TextScaled = true
 	signText.Text = "DART ALLEY"
-	signText.TextColor3 = Color3.fromRGB(120, 245, 255)
-	signText.TextStrokeColor3 = Color3.fromRGB(195, 58, 255)
-	signText.TextStrokeTransparency = 0.05
+	signText.TextColor3 = Color3.fromRGB(246, 214, 132)
+	signText.TextStrokeColor3 = Color3.fromRGB(24, 16, 12)
+	signText.TextStrokeTransparency = 0.1
 	signText.Parent = signGui
 
-	local signLight = Instance.new("PointLight")
-	signLight.Color = Color3.fromRGB(150, 95, 255)
-	signLight.Brightness = 1.4
-	signLight.Range = 22
-	signLight.Parent = signBacking
-
-	-- Тёплые жёлтые подвесные лампы сверху
+	-- Ровно 3 тёплые подвесные лампы сверху (Brightness = 0.95, Range = 25, Color = 255, 195, 115)
 	for idx, xPos in ipairs({ -22, -2, 20 }) do
 		makePart({
 			Name = "LampCord_" .. tostring(idx),
-			Size = Vector3.new(0.18, 3.6, 0.18),
-			CFrame = CFrame.new(xPos, 25.0, -1.5),
-			Color = Color3.fromRGB(32, 34, 46),
+			Size = Vector3.new(0.16, 3.6, 0.16),
+			CFrame = CFrame.new(xPos, 25.0, -1.2),
+			Color = Color3.fromRGB(26, 28, 36),
 			Material = Enum.Material.Metal,
 			CanCollide = false,
 			Parent = wallFolder,
 		})
 		makePart({
 			Name = "LampShade_" .. tostring(idx),
-			Size = Vector3.new(2.8, 0.9, 2.8),
-			CFrame = CFrame.new(xPos, 23.1, -1.5),
-			Color = Color3.fromRGB(48, 52, 68),
+			Size = Vector3.new(3.0, 1.0, 3.0),
+			CFrame = CFrame.new(xPos, 23.1, -1.2),
+			Color = Color3.fromRGB(36, 38, 48),
 			Material = Enum.Material.Metal,
 			CanCollide = false,
 			Parent = wallFolder,
 		})
 		local bulb = makePart({
 			Name = "LampBulb_" .. tostring(idx),
-			Size = Vector3.new(1.3, 0.9, 1.3),
-			CFrame = CFrame.new(xPos, 22.55, -1.5),
-			Color = Color3.fromRGB(255, 218, 118),
+			Size = Vector3.new(0.85, 0.65, 0.85),
+			CFrame = CFrame.new(xPos, 22.5, -1.2),
+			Color = Color3.fromRGB(255, 208, 130),
 			Material = Enum.Material.Neon,
 			Shape = Enum.PartType.Ball,
 			CanCollide = false,
@@ -955,18 +999,16 @@ local function buildArcadeBackdrop(parent: Instance)
 			Parent = wallFolder,
 		})
 		local lampLight = Instance.new("PointLight")
-		lampLight.Color = Color3.fromRGB(255, 214, 122)
-		lampLight.Brightness = 2.0
-		lampLight.Range = 30
+		lampLight.Color = Color3.fromRGB(255, 195, 115)
+		lampLight.Brightness = 0.95
+		lampLight.Range = 25
 		lampLight.Parent = bulb
 	end
 end
 
--- Полная сборка арены строго внутри Workspace.GameArena
 local function buildArena()
 	setupLighting()
 
-	-- Удаляем только свою папку GameArena (и старую DartAlleyArena, если осталась)
 	local oldGameArena = workspace:FindFirstChild("GameArena")
 	if oldGameArena then
 		oldGameArena:Destroy()
@@ -976,7 +1018,6 @@ local function buildArena()
 		oldLegacy:Destroy()
 	end
 
-	-- Скрываем Baseplate визуально, НЕ удаляя его
 	local baseplate = workspace:FindFirstChild("Baseplate")
 	if baseplate and baseplate:IsA("BasePart") then
 		baseplate.Transparency = 1
@@ -1014,52 +1055,62 @@ local function buildArena()
 
 	buildArcadeBackdrop(arenaFolder)
 
-	-- Тёмный индустриальный пол коридора
+	-- Матовый деревянно-сланцевый пол коридора
 	makePart({
 		Name = "AlleyFloor",
 		Size = Vector3.new(136, 4, 24),
 		CFrame = CFrame.new(0, Config.FLOOR_Y - 2, 2),
-		Color = Color3.fromRGB(28, 30, 44),
-		Material = Enum.Material.Concrete,
+		Color = Color3.fromRGB(52, 42, 36),
+		Material = Enum.Material.WoodPlanks,
 		Parent = arenaFolder,
 	})
+	-- Тонкая декоративная полоска кромки пола (0.14)
 	makePart({
-		Name = "FloorFrontNeon",
-		Size = Vector3.new(136, 0.25, 0.45),
-		CFrame = CFrame.new(0, Config.FLOOR_Y + 0.08, 6.2),
-		Color = Color3.fromRGB(152, 62, 255),
+		Name = "FloorFrontTrim",
+		Size = Vector3.new(136, 0.14, 0.16),
+		CFrame = CFrame.new(0, Config.FLOOR_Y + 0.06, 6.2),
+		Color = Color3.fromRGB(145, 86, 214),
 		Material = Enum.Material.Neon,
 		CanCollide = false,
 		CastShadow = false,
 		Parent = arenaFolder,
 	})
 
-	-- Неоновая зона монет на полу
+	-- Матовая зона монет на полу (Slate + тонкая 0.14 рамка)
 	makePart({
 		Name = "CoinZonePad",
-		Size = Vector3.new(24, 0.16, 5.2),
-		CFrame = CFrame.new(-1, Config.FLOOR_Y + 0.1, Config.PLAY_PLANE_Z),
-		Color = Color3.fromRGB(122, 54, 235),
+		Size = Vector3.new(24, 0.18, 5.2),
+		CFrame = CFrame.new(-1, Config.FLOOR_Y + 0.09, Config.PLAY_PLANE_Z),
+		Color = Color3.fromRGB(38, 30, 56),
+		Material = Enum.Material.Slate,
+		CanCollide = false,
+		Parent = arenaFolder,
+	})
+	makePart({
+		Name = "CoinZoneBorderFront",
+		Size = Vector3.new(24.2, 0.12, 0.12),
+		CFrame = CFrame.new(-1, Config.FLOOR_Y + 0.16, Config.PLAY_PLANE_Z + 2.6),
+		Color = Color3.fromRGB(178, 128, 48),
 		Material = Enum.Material.Neon,
 		CanCollide = false,
 		CastShadow = false,
 		Parent = arenaFolder,
 	})
 
-	-- Платформа игрока слева
+	-- Платформа игрока слева (матовый металл + тонкая 0.14 линия броска)
 	makePart({
 		Name = "PlayerPlatform",
 		Size = Vector3.new(7.4, 1.1, 7.4),
 		CFrame = CFrame.new(Config.PLAYER_STAND_POS.X, Config.FLOOR_Y + 0.55, Config.PLAY_PLANE_Z),
-		Color = Color3.fromRGB(38, 44, 64),
-		Material = Enum.Material.DiamondPlate,
+		Color = Color3.fromRGB(40, 44, 58),
+		Material = Enum.Material.Metal,
 		Parent = arenaFolder,
 	})
 	makePart({
 		Name = "ThrowLineGlow",
-		Size = Vector3.new(0.28, 0.28, 6.8),
+		Size = Vector3.new(0.14, 0.14, 6.6),
 		CFrame = CFrame.new(Config.PLAYER_STAND_POS.X + 3.55, Config.FLOOR_Y + 1.12, Config.PLAY_PLANE_Z),
-		Color = Color3.fromRGB(0, 224, 255),
+		Color = Color3.fromRGB(92, 198, 236),
 		Material = Enum.Material.Neon,
 		CanCollide = false,
 		CastShadow = false,
@@ -1082,7 +1133,6 @@ local function buildArena()
 	buildFloorCoins()
 end
 
--- Фиксация персонажа на платформе слева
 local function positionCharacter(character: Model)
 	local hrp = character:WaitForChild("HumanoidRootPart", 5) :: BasePart?
 	local humanoid = character:WaitForChild("Humanoid", 5) :: Humanoid?
@@ -1123,7 +1173,6 @@ local function setupPlayer(player: Player)
 		levelVal.Parent = leaderstats
 	end
 
-	-- Синхронизируем уровень арены с уровнем первого вошедшего игрока
 	if #Players:GetPlayers() == 1 and currentMode == "Normal" and profile.Level > currentLevel then
 		currentLevel = profile.Level
 		buildTowerForWave(currentLevel)
@@ -1155,7 +1204,6 @@ game:BindToClose(function()
 	end
 end)
 
--- Очистка летящих дротиков
 local function clearActiveDarts()
 	for _, dart in ipairs(activeDarts) do
 		if dart.Model.Parent then
@@ -1165,67 +1213,105 @@ local function clearActiveDarts()
 	table.clear(activeDarts)
 end
 
--- Создаёт объёмный 3D-дротик с цветом и шлейфом выбранного типа
+-- Детализированная 3D-модель дротика (металлический наконечник, корпус, хвостовик, оперение)
 local function createDartVisual(origin: Vector3, velocity: Vector3, dartType: Config.DartTypeId): Model
 	local spec = Config.DART_TYPES[dartType]
+	local s = spec.Scale
+	local isStrong = dartType == "Strong"
+
 	local dartModel = Instance.new("Model")
 	dartModel.Name = "Dart_" .. dartType
 
 	local baseCF = CFrame.lookAt(origin, origin + velocity)
 
-	local body = Instance.new("Part")
-	body.Name = "Body"
-	body.Size = Vector3.new(0.32, 0.32, 1.8)
-	body.Color = Color3.fromRGB(220, 228, 240)
-	body.Material = Enum.Material.Metal
-	body.Anchored = true
-	body.CanCollide = false
-	body.CFrame = baseCF
-	body.Parent = dartModel
-	dartModel.PrimaryPart = body
+	-- Основной металлический корпус (баррель)
+	local barrel = Instance.new("Part")
+	barrel.Name = "Barrel"
+	barrel.Shape = Enum.PartType.Cylinder
+	barrel.Size = Vector3.new(1.25 * s, 0.34 * s, 0.34 * s)
+	barrel.Color = spec.BodyColor
+	barrel.Material = Enum.Material.Metal
+	barrel.Anchored = true
+	barrel.CanCollide = false
+	barrel.CFrame = baseCF * CFrame.Angles(0, math.rad(90), 0)
+	barrel.Parent = dartModel
+	dartModel.PrimaryPart = barrel
 
+	-- Золотое/акцентное кольцо на корпусе
+	local gripRing = Instance.new("Part")
+	gripRing.Name = "GripRing"
+	gripRing.Shape = Enum.PartType.Cylinder
+	gripRing.Size = Vector3.new(0.28 * s, 0.4 * s, 0.4 * s)
+	gripRing.Color = spec.Color
+	gripRing.Material = Enum.Material.Metal
+	gripRing.Anchored = true
+	gripRing.CanCollide = false
+	gripRing.CFrame = baseCF * CFrame.new(0, 0, -0.25 * s) * CFrame.Angles(0, math.rad(90), 0)
+	gripRing.Parent = dartModel
+
+	-- Острый стальной наконечник спереди (-Z)
 	local tip = Instance.new("Part")
 	tip.Name = "Tip"
-	tip.Size = Vector3.new(0.18, 0.18, 0.65)
-	tip.Color = Color3.fromRGB(255, 220, 90)
+	tip.Shape = Enum.PartType.Cylinder
+	tip.Size = Vector3.new(0.75 * s, 0.14 * s, 0.14 * s)
+	tip.Color = if isStrong then Color3.fromRGB(240, 194, 58) else Color3.fromRGB(215, 224, 236)
 	tip.Material = Enum.Material.Metal
 	tip.Anchored = true
 	tip.CanCollide = false
-	tip.CFrame = baseCF * CFrame.new(0, 0, -1.15)
+	tip.CFrame = baseCF * CFrame.new(0, 0, -0.95 * s) * CFrame.Angles(0, math.rad(90), 0)
 	tip.Parent = dartModel
 
-	for _, finSize in ipairs({ Vector3.new(0.08, 0.9, 0.68), Vector3.new(0.9, 0.08, 0.68) }) do
+	-- Хвостовик сзади (+Z)
+	local shaft = Instance.new("Part")
+	shaft.Name = "Shaft"
+	shaft.Shape = Enum.PartType.Cylinder
+	shaft.Size = Vector3.new(0.7 * s, 0.18 * s, 0.18 * s)
+	shaft.Color = Color3.fromRGB(40, 42, 54)
+	shaft.Material = Enum.Material.SmoothPlastic
+	shaft.Anchored = true
+	shaft.CanCollide = false
+	shaft.CFrame = baseCF * CFrame.new(0, 0, 0.85 * s) * CFrame.Angles(0, math.rad(90), 0)
+	shaft.Parent = dartModel
+
+	-- 4-лопастное оперение сзади
+	for _, finSize in ipairs({
+		Vector3.new(0.08 * s, 0.86 * s, 0.64 * s),
+		Vector3.new(0.86 * s, 0.08 * s, 0.64 * s),
+	}) do
 		local fin = Instance.new("Part")
+		fin.Name = "Fin"
 		fin.Size = finSize
 		fin.Color = spec.Color
-		fin.Material = Enum.Material.Neon
+		fin.Material = if isStrong then Enum.Material.Metal else Enum.Material.SmoothPlastic
 		fin.Anchored = true
 		fin.CanCollide = false
-		fin.CFrame = baseCF * CFrame.new(0, 0, 0.85)
+		fin.CFrame = baseCF * CFrame.new(0, 0, 1.05 * s)
 		fin.Parent = dartModel
 	end
 
+	-- Шлейф (у Сильного дротика — более сочный и длинный)
 	local a0 = Instance.new("Attachment")
-	a0.Position = Vector3.new(0, 0.18, 1.05)
-	a0.Parent = body
+	a0.Position = Vector3.new(0.6 * s, if isStrong then 0.24 * s else 0.16 * s, 0)
+	a0.Parent = barrel
 	local a1 = Instance.new("Attachment")
-	a1.Position = Vector3.new(0, -0.18, 1.05)
-	a1.Parent = body
+	a1.Position = Vector3.new(0.6 * s, if isStrong then -0.24 * s else -0.16 * s, 0)
+	a1.Parent = barrel
 
 	local trail = Instance.new("Trail")
 	trail.Attachment0 = a0
 	trail.Attachment1 = a1
-	trail.Lifetime = 0.32
-	trail.Color = ColorSequence.new(spec.TrailColor, Color3.fromRGB(255, 255, 255))
-	trail.Transparency = NumberSequence.new(0.08, 1)
-	trail.LightEmission = 1
-	trail.Parent = body
+	trail.Lifetime = if isStrong then 0.42 else 0.28
+	trail.Color = if isStrong
+		then ColorSequence.new(Color3.fromRGB(255, 198, 48), Color3.fromRGB(220, 48, 38))
+		else ColorSequence.new(spec.TrailColor, Color3.fromRGB(220, 225, 240))
+	trail.Transparency = NumberSequence.new(0.15, 1)
+	trail.LightEmission = 0.65
+	trail.Parent = barrel
 
 	dartModel.Parent = projectilesFolder
 	return dartModel
 end
 
--- Находит запись сегмента по попавшей детали
 local function findSegmentEntry(hitPart: BasePart): (TowerSegmentEntry?, number?)
 	local model = hitPart:FindFirstAncestorOfClass("Model")
 	if not model then
@@ -1239,7 +1325,6 @@ local function findSegmentEntry(hitPart: BasePart): (TowerSegmentEntry?, number?
 	return nil, nil
 end
 
--- Проверка завершения волны или испытания
 local function checkWaveOrTrialProgress(player: Player)
 	if waveTransitioning then
 		return
@@ -1298,7 +1383,6 @@ local function checkWaveOrTrialProgress(player: Player)
 				broadcastModeState()
 			end)
 		else
-			-- Если башня кончилась раньше дротиков, быстро спавним свежую
 			local alive = 0
 			for _, entry in ipairs(towerSegments) do
 				if not entry.Destroyed then
@@ -1314,7 +1398,7 @@ local function checkWaveOrTrialProgress(player: Player)
 			waveTransitioning = true
 			local reward = Config.TRIALS.BossTrial.RewardCoins
 			if bossModel and bossModel.Parent then
-				spawnBurstEffect(bossModel:GetPivot().Position, Color3.fromRGB(255, 210, 60), Color3.fromRGB(255, 60, 140), 45, NumberRange.new(12, 32), 0.9)
+				spawnBurstEffect(bossModel:GetPivot().Position, Color3.fromRGB(245, 198, 56), Color3.fromRGB(215, 58, 92), 40, NumberRange.new(12, 28), 0.75)
 				bossModel:Destroy()
 			end
 			addCoins(player, reward)
@@ -1336,7 +1420,6 @@ local function checkWaveOrTrialProgress(player: Player)
 	end
 end
 
--- Проверка поражения в Trial, когда все дротики приземлились и бросков больше нет
 local function checkTrialFailure()
 	if waveTransitioning or currentMode == "Normal" then
 		return
@@ -1363,15 +1446,15 @@ local function checkTrialFailure()
 	end
 end
 
--- Наносит урон сегменту башни (поддерживает крит Bullseye, цепной взрыв Explosive и Jackpot x5)
 local function damageSegment(
 	player: Player,
 	entry: TowerSegmentEntry,
 	segIndex: number,
-	damage: number,
+	baseDamage: number,
 	hitPos: Vector3,
 	isBullseye: boolean,
-	isChainExplosion: boolean
+	isChainExplosion: boolean,
+	isStrongDart: boolean
 )
 	if entry.Destroyed or not entry.Model.Parent then
 		return
@@ -1379,13 +1462,12 @@ local function damageSegment(
 
 	local p = profiles[player]
 	local comboMult = if p then math.max(1, p.Combo) else 1
-	local finalDamage = if isBullseye then damage * 2 else damage
+	local finalDamage = if isBullseye then baseDamage * 2 else baseDamage
 	entry.HP -= finalDamage
 
 	if entry.HP <= 0 then
 		entry.Destroyed = true
-		local baseReward = entry.BaseCoins
-		local totalCoins = baseReward * comboMult * (if isBullseye then 2 else 1)
+		local totalCoins = entry.BaseCoins * comboMult * (if isBullseye then 2 else 1)
 		addCoins(player, totalCoins)
 
 		if currentMode == "ScoreTrial" then
@@ -1394,12 +1476,13 @@ local function damageSegment(
 
 		local spec = Config.BLOCK_TYPES[entry.BlockType]
 		if entry.BlockType == "Jackpot" then
-			-- Фонтан золотых искр для джекпота
-			spawnBurstEffect(hitPos, Color3.fromRGB(255, 224, 64), Color3.fromRGB(255, 255, 230), 42, NumberRange.new(12, 30), 0.75)
+			spawnBurstEffect(hitPos, Color3.fromRGB(245, 202, 54), Color3.fromRGB(255, 240, 180), 36, NumberRange.new(10, 26), 0.65)
 		elseif entry.BlockType == "Explosive" then
-			spawnBurstEffect(hitPos, Color3.fromRGB(255, 62, 48), Color3.fromRGB(255, 200, 60), 38, NumberRange.new(12, 28), 0.85)
+			spawnBurstEffect(hitPos, Color3.fromRGB(228, 62, 48), Color3.fromRGB(245, 185, 58), 34, NumberRange.new(10, 24), 0.72)
+		elseif isStrongDart then
+			spawnBurstEffect(hitPos, Color3.fromRGB(245, 186, 48), Color3.fromRGB(225, 62, 42), 30, NumberRange.new(10, 24), 0.62)
 		else
-			spawnBurstEffect(hitPos, spec.Color, Color3.fromRGB(255, 255, 255), 24, NumberRange.new(8, 22), 0.6)
+			spawnBurstEffect(hitPos, spec.Color, Color3.fromRGB(225, 235, 245), 20, NumberRange.new(8, 18), 0.5)
 		end
 
 		gameEventRemote:FireClient(player, "HitFeedback", {
@@ -1410,6 +1493,8 @@ local function damageSegment(
 				else "Destroy",
 			Position = hitPos,
 			Points = totalCoins,
+			DamageDealt = finalDamage,
+			IsStrong = isStrongDart,
 			Combo = if p then p.Combo else 1,
 			IsCrit = isBullseye,
 			Coins = if p then p.Coins else 0,
@@ -1417,13 +1502,12 @@ local function damageSegment(
 
 		entry.Model:Destroy()
 
-		-- Если это взрывной блок — уничтожаем по 1 блоку сверху и снизу!
 		if entry.BlockType == "Explosive" and not isChainExplosion then
 			for _, neighborOffset in ipairs({ -1, 1 }) do
 				local nIdx = segIndex + neighborOffset
 				local neighbor = towerSegments[nIdx]
 				if neighbor and not neighbor.Destroyed and neighbor.Body.Parent then
-					damageSegment(player, neighbor, nIdx, 99, neighbor.Body.Position, false, true)
+					damageSegment(player, neighbor, nIdx, 99, neighbor.Body.Position, false, true, false)
 				end
 			end
 		end
@@ -1432,28 +1516,28 @@ local function damageSegment(
 		broadcastModeState()
 		checkWaveOrTrialProgress(player)
 	else
-		-- Сегмент выжил: вспышка и обновление HP
 		updateSegmentVisual(entry)
 		local origColor = entry.Body.Color
-		local origMat = entry.Body.Material
-		entry.Body.Material = Enum.Material.Neon
-		entry.Body.Color = if isBullseye then Color3.fromRGB(255, 226, 82) else Color3.fromRGB(255, 255, 255)
+		entry.Body.Color = if isBullseye then Color3.fromRGB(235, 198, 72) else Color3.fromRGB(190, 200, 218)
 		task.delay(0.11, function()
 			if entry.Body.Parent and not entry.Destroyed then
-				entry.Body.Material = origMat
 				entry.Body.Color = origColor
 				updateSegmentVisual(entry)
 			end
 		end)
 
-		spawnBurstEffect(
-			hitPos,
-			if isBullseye then Color3.fromRGB(255, 218, 64) else Color3.fromRGB(200, 235, 255),
-			Color3.fromRGB(255, 255, 255),
-			14,
-			NumberRange.new(6, 16),
-			0.45
-		)
+		if isStrongDart then
+			spawnBurstEffect(hitPos, Color3.fromRGB(245, 184, 48), Color3.fromRGB(225, 68, 44), 24, NumberRange.new(8, 22), 0.58)
+		else
+			spawnBurstEffect(
+				hitPos,
+				if isBullseye then Color3.fromRGB(245, 202, 58) else Color3.fromRGB(180, 212, 238),
+				Color3.fromRGB(240, 240, 245),
+				12,
+				NumberRange.new(6, 15),
+				0.42
+			)
+		end
 
 		local chipScore = (if isBullseye then 15 else 5) * comboMult
 		if currentMode == "ScoreTrial" then
@@ -1464,6 +1548,8 @@ local function damageSegment(
 			Kind = if isBullseye then "Bullseye" else "Hit",
 			Position = hitPos,
 			Points = chipScore,
+			DamageDealt = finalDamage,
+			IsStrong = isStrongDart,
 			Combo = if p then p.Combo else 1,
 			IsCrit = isBullseye,
 			Coins = if p then p.Coins else 0,
@@ -1472,8 +1558,7 @@ local function damageSegment(
 	end
 end
 
--- Урон по Боссу (Boss Trial)
-local function damageBoss(player: Player, hitPos: Vector3, baseDamage: number)
+local function damageBoss(player: Player, hitPos: Vector3, baseDamage: number, isStrongDart: boolean)
 	if not bossBody or not bossBody.Parent or bossHp <= 0 then
 		return
 	end
@@ -1485,17 +1570,19 @@ local function damageBoss(player: Player, hitPos: Vector3, baseDamage: number)
 
 	spawnBurstEffect(
 		hitPos,
-		if isBullseye then Color3.fromRGB(255, 224, 62) else Color3.fromRGB(255, 62, 165),
-		Color3.fromRGB(255, 255, 255),
-		if isBullseye then 28 else 16,
+		if isStrongDart then Color3.fromRGB(245, 186, 48) else Color3.fromRGB(225, 68, 128),
+		Color3.fromRGB(245, 235, 210),
+		if isStrongDart then 28 else 16,
 		NumberRange.new(8, 22),
-		0.6
+		0.55
 	)
 
 	gameEventRemote:FireClient(player, "HitFeedback", {
 		Kind = if isBullseye then "Bullseye" else "Hit",
 		Position = hitPos,
 		Points = dmg * 10,
+		DamageDealt = dmg,
+		IsStrong = isStrongDart,
 		Combo = if p then p.Combo else 1,
 		IsCrit = isBullseye,
 		Coins = if p then p.Coins else 0,
@@ -1505,8 +1592,8 @@ local function damageBoss(player: Player, hitPos: Vector3, baseDamage: number)
 	checkWaveOrTrialProgress(player)
 end
 
--- Запуск одного снаряда
 local function spawnSingleDart(player: Player, origin: Vector3, velocity: Vector3, dartType: Config.DartTypeId)
+	local spec = Config.DART_TYPES[dartType]
 	local dartModel = createDartVisual(origin, velocity, dartType)
 	local maxBounces = if dartType == "Ricochet" then 2 else 1
 	local piercesLeft = if dartType == "Piercing" then 1 else 0
@@ -1514,6 +1601,7 @@ local function spawnSingleDart(player: Player, origin: Vector3, velocity: Vector
 	table.insert(activeDarts, {
 		Owner = player,
 		DartType = dartType,
+		Damage = spec.Damage,
 		Model = dartModel,
 		Origin = origin,
 		Velocity = velocity,
@@ -1528,8 +1616,6 @@ local function spawnSingleDart(player: Player, origin: Vector3, velocity: Vector
 		LastPos = origin,
 	})
 end
-
--- === REMOTE HANDLERS ===
 
 throwDartRemote.OnServerEvent:Connect(function(player: Player, rawVelocity: unknown)
 	if waveTransitioning then
@@ -1580,6 +1666,7 @@ throwDartRemote.OnServerEvent:Connect(function(player: Player, rawVelocity: unkn
 	end
 end)
 
+-- Безопасная серверная покупка и экипировка дротиков (в т.ч. Сильный дротик за 100 монет)
 selectOrBuyDartRemote.OnServerEvent:Connect(function(player: Player, rawDartId: unknown)
 	if typeof(rawDartId) ~= "string" then
 		return
@@ -1604,14 +1691,14 @@ selectOrBuyDartRemote.OnServerEvent:Connect(function(player: Player, rawDartId: 
 			gameEventRemote:FireClient(player, "ShopResult", {
 				Success = true,
 				DartId = dartId,
-				Message = "Куплен: " .. spec.Name,
+				Message = "Куплен и надет: " .. spec.Name,
 			})
 			task.spawn(savePlayerProfile, player)
 		else
 			gameEventRemote:FireClient(player, "ShopResult", {
 				Success = false,
 				DartId = dartId,
-				Message = "Недостаточно монет!",
+				Message = string.format("Нужно %d монет!", spec.Price),
 			})
 		end
 	end
@@ -1694,8 +1781,6 @@ saveSettingsRemote.OnServerEvent:Connect(function(player: Player, rawSensitivity
 	task.spawn(savePlayerProfile, player)
 end)
 
--- === ИНИЦИАЛИЗАЦИЯ И ГЛАВНЫЙ ЦИКЛ ===
-
 buildArena()
 for _, player in ipairs(Players:GetPlayers()) do
 	setupPlayer(player)
@@ -1707,7 +1792,6 @@ local elapsedGlobal = 0
 RunService.Heartbeat:Connect(function(dt: number)
 	elapsedGlobal += dt
 
-	-- 1. Вращение и (на уровнях 2+) вертикальное движение шестерёнки
 	local rotSpeed, moveAmp, moveFreq = Config.GetGearMotion(currentLevel, currentMode)
 	gearAngle += rotSpeed * dt
 	local gearY = Config.GEAR_CENTER.Y + math.sin(elapsedGlobal * moveFreq) * moveAmp
@@ -1719,13 +1803,11 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 	end
 
-	-- 2. Лёгкое покачивание босса в Boss Trial
 	if currentMode == "BossTrial" and bossModel and bossModel.Parent then
 		local bossY = 11.5 + math.sin(elapsedGlobal * 1.4) * 2.2
 		bossModel:PivotTo(CFrame.new(Config.TOWER_X, bossY, Config.PLAY_PLANE_Z) * CFrame.Angles(0, math.rad(90), 0))
 	end
 
-	-- 3. Анимация монет на полу
 	for i = #floorCoins, 1, -1 do
 		local coin = floorCoins[i]
 		if not coin.Parent then
@@ -1733,13 +1815,12 @@ RunService.Heartbeat:Connect(function(dt: number)
 		else
 			local baseY = (coin:GetAttribute("BaseY") :: number?) or 1.55
 			local phase = (coin:GetAttribute("Phase") :: number?) or 0
-			local bobY = baseY + math.sin(elapsedGlobal * 3.2 + phase) * 0.32
+			local bobY = baseY + math.sin(elapsedGlobal * 3.0 + phase) * 0.28
 			coin.CFrame = CFrame.new(coin.Position.X, bobY, Config.PLAY_PLANE_Z)
-				* CFrame.Angles(0, elapsedGlobal * 2.4 + phase, 0)
+				* CFrame.Angles(0, elapsedGlobal * 2.2 + phase, 0)
 		end
 	end
 
-	-- 4. Симуляция дротиков через swept Raycast
 	local rayParams = RaycastParams.new()
 	rayParams.FilterType = Enum.RaycastFilterType.Include
 	rayParams.FilterDescendantsInstances = { arenaFolder }
@@ -1765,8 +1846,8 @@ RunService.Heartbeat:Connect(function(dt: number)
 		local nextPos = Config.SampleTrajectory(dart.Origin, dart.Velocity, dart.Elapsed)
 		local delta = nextPos - dart.LastPos
 		local currentVel = dart.Velocity + Vector3.new(0, -Config.GRAVITY * dart.Elapsed, 0)
+		local isStrong = dart.DartType == "Strong"
 
-		-- Отражение дротика "Рикошет" от потолка или правой границы
 		if dart.DartType == "Ricochet" and dart.Bounces < dart.MaxBounces then
 			if nextPos.Y >= Config.CEILING_Y - 1.5 and currentVel.Y > 0 then
 				dart.Origin = Vector3.new(nextPos.X, Config.CEILING_Y - 1.6, Config.PLAY_PLANE_Z)
@@ -1774,7 +1855,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 				dart.Elapsed = 0
 				dart.Bounces += 1
 				dart.LastPos = dart.Origin
-				spawnBurstEffect(dart.Origin, Color3.fromRGB(255, 224, 72), Color3.fromRGB(255, 255, 255), 14, NumberRange.new(6, 15), 0.4)
+				spawnBurstEffect(dart.Origin, Color3.fromRGB(245, 204, 62), Color3.fromRGB(255, 240, 200), 12, NumberRange.new(6, 14), 0.38)
 				continue
 			end
 		end
@@ -1790,7 +1871,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 				if currentMode == "ScoreTrial" then
 					trialScore += reward
 				end
-				spawnBurstEffect(hit.Position, Color3.fromRGB(255, 220, 56), Color3.fromRGB(255, 255, 220), 18, NumberRange.new(6, 16), 0.5)
+				spawnBurstEffect(hit.Position, Color3.fromRGB(245, 202, 54), Color3.fromRGB(255, 242, 195), 14, NumberRange.new(6, 14), 0.44)
 				local p = profiles[dart.Owner]
 				gameEventRemote:FireClient(dart.Owner, "HitFeedback", {
 					Kind = "Coin",
@@ -1799,11 +1880,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 					Coins = if p then p.Coins else 0,
 				})
 				hitPart:Destroy()
-				dart.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + currentVel))
+				dart.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + currentVel) * CFrame.Angles(0, math.rad(90), 0))
 				dart.LastPos = nextPos
 			elseif hitPart:GetAttribute("IsGear") then
-				-- Яркие жёлтые искры + реалистичный отскок от шестерёнки
-				spawnBurstEffect(hit.Position, Color3.fromRGB(255, 215, 48), Color3.fromRGB(255, 130, 30), 26, NumberRange.new(10, 24), 0.55)
+				spawnBurstEffect(hit.Position, Color3.fromRGB(245, 202, 54), Color3.fromRGB(240, 126, 36), 22, NumberRange.new(10, 22), 0.5)
 				gameEventRemote:FireClient(dart.Owner, "HitFeedback", {
 					Kind = "Gear",
 					Position = hit.Position,
@@ -1828,7 +1908,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 					dart.Bounces += 1
 					dart.LastPos = dart.Origin
 					if dart.Velocity.Magnitude > 0.5 then
-						dart.Model:PivotTo(CFrame.lookAt(dart.Origin, dart.Origin + dart.Velocity))
+						dart.Model:PivotTo(CFrame.lookAt(dart.Origin, dart.Origin + dart.Velocity) * CFrame.Angles(0, math.rad(90), 0))
 					end
 				else
 					dart.Model:Destroy()
@@ -1842,15 +1922,15 @@ RunService.Heartbeat:Connect(function(dt: number)
 				dart.HasHitTarget = true
 				local p = profiles[dart.Owner]
 				setCombo(dart.Owner, (if p then p.Combo else 0) + 1)
-				local dmg = if dart.DartType == "Explosive" then 3 elseif dart.DartType == "Piercing" then 2 else 1
-				damageBoss(dart.Owner, hit.Position, dmg)
+				local dmg = if dart.DartType == "Explosive" then 3 elseif dart.DartType == "Piercing" then 2 else dart.Damage
+				damageBoss(dart.Owner, hit.Position, dmg, isStrong)
 				dart.Model:Destroy()
 				table.remove(activeDarts, i)
 			else
 				local segEntry, segIdx = findSegmentEntry(hitPart)
 				if segEntry and segIdx then
 					if dart.HitModels[segEntry.Model] then
-						dart.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + currentVel))
+						dart.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + currentVel) * CFrame.Angles(0, math.rad(90), 0))
 						dart.LastPos = nextPos
 						continue
 					end
@@ -1860,25 +1940,22 @@ RunService.Heartbeat:Connect(function(dt: number)
 					local p = profiles[dart.Owner]
 					setCombo(dart.Owner, (if p then p.Combo else 0) + 1)
 
-					-- Проверка попадания в "яблочко" (Bullseye)
 					local isBullseye = math.abs(hit.Position.Y - segEntry.Body.Position.Y) <= Config.BULLSEYE_RADIUS
-					damageSegment(dart.Owner, segEntry, segIdx, 1, hit.Position, isBullseye, false)
+					damageSegment(dart.Owner, segEntry, segIdx, dart.Damage, hit.Position, isBullseye, false, isStrong)
 
-					-- Взрывной дротик наносит AoE-урон соседним сегментам
 					if dart.DartType == "Explosive" then
-						spawnBurstEffect(hit.Position, Color3.fromRGB(255, 86, 48), Color3.fromRGB(255, 210, 60), 32, NumberRange.new(10, 26), 0.8)
+						spawnBurstEffect(hit.Position, Color3.fromRGB(232, 74, 48), Color3.fromRGB(245, 196, 58), 28, NumberRange.new(10, 24), 0.7)
 						for _, off in ipairs({ -1, 1 }) do
 							local nEntry = towerSegments[segIdx + off]
 							if nEntry and not nEntry.Destroyed and nEntry.Body.Parent then
-								damageSegment(dart.Owner, nEntry, segIdx + off, 1, nEntry.Body.Position, false, true)
+								damageSegment(dart.Owner, nEntry, segIdx + off, 1, nEntry.Body.Position, false, true, false)
 							end
 						end
 					end
 
-					-- Пробивной дротик проходит сквозь первый блок и продолжает полёт!
 					if dart.PiercesLeft > 0 then
 						dart.PiercesLeft -= 1
-						dart.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + currentVel))
+						dart.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + currentVel) * CFrame.Angles(0, math.rad(90), 0))
 						dart.LastPos = nextPos
 					else
 						dart.Model:Destroy()
@@ -1893,23 +1970,23 @@ RunService.Heartbeat:Connect(function(dt: number)
 						dart.Elapsed = 0
 						dart.Bounces += 1
 						dart.LastPos = dart.Origin
-						spawnBurstEffect(dart.Origin, Color3.fromRGB(255, 224, 72), Color3.fromRGB(255, 255, 255), 14, NumberRange.new(6, 14), 0.4)
+						spawnBurstEffect(dart.Origin, Color3.fromRGB(245, 204, 62), Color3.fromRGB(255, 240, 200), 12, NumberRange.new(6, 14), 0.38)
 					else
 						if not dart.HasHitTarget then
 							setCombo(dart.Owner, 0)
 						end
-						dart.Model:PivotTo(CFrame.lookAt(hit.Position, hit.Position + currentVel))
+						dart.Model:PivotTo(CFrame.lookAt(hit.Position, hit.Position + currentVel) * CFrame.Angles(0, math.rad(90), 0))
 						Debris:AddItem(dart.Model, 0.4)
 						table.remove(activeDarts, i)
 					end
 				else
-					dart.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + currentVel))
+					dart.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + currentVel) * CFrame.Angles(0, math.rad(90), 0))
 					dart.LastPos = nextPos
 				end
 			end
 		else
 			if currentVel.Magnitude > 0.1 then
-				dart.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + currentVel))
+				dart.Model:PivotTo(CFrame.lookAt(nextPos, nextPos + currentVel) * CFrame.Angles(0, math.rad(90), 0))
 			end
 			dart.LastPos = nextPos
 		end
