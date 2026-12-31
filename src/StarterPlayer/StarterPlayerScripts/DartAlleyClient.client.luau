@@ -308,6 +308,79 @@ local function addStroke(parent: Instance, color: Color3, thickness: number, tra
 	return s
 end
 
+-- Создаёт 2D-портрет Босса Енота в фиолетовой куртке (использует ImageId из Config или встроенный 2D-арт)
+local function createRaccoonPortrait(parent: Instance, size: UDim2, pos: UDim2, zIndex: number): Frame
+	local frame = Instance.new("Frame")
+	frame.Name = "RaccoonPortrait2D"
+	frame.Size = size
+	frame.Position = pos
+	frame.BackgroundColor3 = Color3.fromRGB(26, 20, 42)
+	frame.ClipsDescendants = true
+	frame.ZIndex = zIndex
+	frame.Parent = parent
+	addCorner(frame, 12)
+	addStroke(frame, Color3.fromRGB(236, 186, 56), 2)
+
+	if Config.BOSS_RACCOON_IMAGE_ID ~= "" then
+		local img = Instance.new("ImageLabel")
+		img.Size = UDim2.fromScale(1, 1)
+		img.BackgroundTransparency = 1
+		img.Image = Config.BOSS_RACCOON_IMAGE_ID
+		img.ScaleType = Enum.ScaleType.Crop
+		img.ZIndex = zIndex + 1
+		img.Parent = frame
+		return frame
+	end
+
+	-- Встроенный аккуратный 2D-персонаж: Енот в фиолетовой куртке с золотой короной
+	local function part2d(name: string, sz: UDim2, ps: UDim2, col: Color3, rad: number, zi: number, rot: number?)
+		local p = Instance.new("Frame")
+		p.Name = name
+		p.AnchorPoint = Vector2.new(0.5, 0.5)
+		p.Size = sz
+		p.Position = ps
+		p.BackgroundColor3 = col
+		p.BorderSizePixel = 0
+		p.Rotation = rot or 0
+		p.ZIndex = zi
+		p.Parent = frame
+		if rad > 0 then
+			addCorner(p, rad)
+		end
+		return p
+	end
+
+	-- Фиолетовая куртка-бомбер (плечи + торс)
+	part2d("PurpleJacket", UDim2.fromScale(0.86, 0.44), UDim2.fromScale(0.5, 0.88), Color3.fromRGB(118, 46, 186), 14, zIndex + 1)
+	-- Золотая молния и воротник куртки
+	part2d("JacketZipper", UDim2.fromScale(0.08, 0.36), UDim2.fromScale(0.5, 0.88), Color3.fromRGB(242, 196, 58), 4, zIndex + 2)
+	part2d("JacketCollar", UDim2.fromScale(0.46, 0.14), UDim2.fromScale(0.5, 0.69), Color3.fromRGB(152, 70, 224), 6, zIndex + 2)
+
+	-- Ушки енота
+	part2d("EarL", UDim2.fromScale(0.2, 0.22), UDim2.fromScale(0.26, 0.24), Color3.fromRGB(72, 76, 88), 6, zIndex + 1, -18)
+	part2d("EarR", UDim2.fromScale(0.2, 0.22), UDim2.fromScale(0.74, 0.24), Color3.fromRGB(72, 76, 88), 6, zIndex + 1, 18)
+
+	-- Голова енота
+	part2d("Head", UDim2.fromScale(0.56, 0.46), UDim2.fromScale(0.5, 0.44), Color3.fromRGB(122, 126, 138), 99, zIndex + 2)
+
+	-- Чёрная маска енота вокруг глаз
+	part2d("MaskL", UDim2.fromScale(0.23, 0.17), UDim2.fromScale(0.36, 0.43), Color3.fromRGB(24, 24, 32), 8, zIndex + 3, -8)
+	part2d("MaskR", UDim2.fromScale(0.23, 0.17), UDim2.fromScale(0.64, 0.43), Color3.fromRGB(24, 24, 32), 8, zIndex + 3, 8)
+
+	-- Яркие золотые глаза
+	part2d("EyeL", UDim2.fromScale(0.08, 0.08), UDim2.fromScale(0.38, 0.43), Color3.fromRGB(248, 212, 72), 99, zIndex + 4)
+	part2d("EyeR", UDim2.fromScale(0.08, 0.08), UDim2.fromScale(0.62, 0.43), Color3.fromRGB(248, 212, 72), 99, zIndex + 4)
+
+	-- Светлая мордочка и носик
+	part2d("Snout", UDim2.fromScale(0.3, 0.18), UDim2.fromScale(0.5, 0.56), Color3.fromRGB(205, 208, 216), 99, zIndex + 3)
+	part2d("Nose", UDim2.fromScale(0.11, 0.08), UDim2.fromScale(0.5, 0.53), Color3.fromRGB(20, 20, 26), 99, zIndex + 4)
+
+	-- Золотая корона Босса на макушке
+	part2d("CrownBase", UDim2.fromScale(0.32, 0.13), UDim2.fromScale(0.5, 0.17), Color3.fromRGB(238, 188, 48), 4, zIndex + 4, -6)
+
+	return frame
+end
+
 -- === ЛЕВЫЙ ВЕРХ: КНОПКИ «МАГАЗИН», «ИНВЕНТАРЬ», «КВЕСТЫ БОССА ЕНОТОВ» + TRIALS ===
 local leftTop = Instance.new("Frame")
 leftTop.Name = "LeftTop"
@@ -694,13 +767,16 @@ addCorner(questCloseBtn, 10)
 addStroke(questCloseBtn, Color3.fromRGB(190, 96, 112), 1.4)
 
 local questQuoteBox = Instance.new("Frame")
-questQuoteBox.Size = UDim2.new(1, -40, 0, 56)
-questQuoteBox.Position = UDim2.fromOffset(20, 56)
+questQuoteBox.Size = UDim2.new(1, -112, 0, 66)
+questQuoteBox.Position = UDim2.fromOffset(92, 54)
 questQuoteBox.BackgroundColor3 = Color3.fromRGB(26, 24, 38)
 questQuoteBox.ZIndex = 22
 questQuoteBox.Parent = questModal
 addCorner(questQuoteBox, 10)
 addStroke(questQuoteBox, Color3.fromRGB(122, 108, 162), 1.4)
+
+-- 2D-портрет Босса Енота в фиолетовой куртке внутри окна квестов
+createRaccoonPortrait(questModal, UDim2.fromOffset(64, 64), UDim2.fromOffset(20, 55), 22)
 
 local questDialogueLbl = Instance.new("TextLabel")
 questDialogueLbl.Size = UDim2.new(1, -20, 1, -10)
@@ -1037,6 +1113,13 @@ questActionBtn.Activated:Connect(function()
 	end
 end)
 
+local topQuestTitle: TextLabel
+local topQuestDesc: TextLabel
+local topQuestBarFill: Frame
+local topQuestProgLbl: TextLabel
+local topQuestQuickBtn: TextButton
+local topRaccoonStroke: UIStroke
+
 local function refreshQuestUI()
 	if questIndex > #Config.QUESTS then
 		questHeader.Text = "БОСС ЕНОТ • ВСЕ 10 КВЕСТОВ ПРОЙДЕНЫ!"
@@ -1052,6 +1135,16 @@ local function refreshQuestUI()
 		questActionStroke.Color = Color3.fromRGB(115, 236, 162)
 		questMiniTracker.Text = "Енот: Лук получен! (10/10)"
 		questBtnStroke.Color = Color3.fromRGB(115, 236, 162)
+		if topQuestTitle then
+			topQuestTitle.Text = "БОСС ЕНОТ • 10/10 ПРОЙДЕНО!"
+			topQuestDesc.Text = "«Ты достоин чего-то лучшего!»"
+			topQuestBarFill.Size = UDim2.fromScale(1, 1)
+			topQuestBarFill.BackgroundColor3 = Color3.fromRGB(98, 224, 148)
+			topQuestProgLbl.Text = "ЛУК В ИНВЕНТАРЕ"
+			topQuestQuickBtn.Text = "Инвентарь"
+			topQuestQuickBtn.BackgroundColor3 = Color3.fromRGB(36, 118, 72)
+			topRaccoonStroke.Color = Color3.fromRGB(115, 236, 162)
+		end
 		return
 	end
 
@@ -1072,6 +1165,13 @@ local function refreshQuestUI()
 		else " • За 10/10: ЛУК (3 HP)"
 	questRewardLbl.Text = string.format("Награда: +%d монет%s", q.RewardCoins, finalHint)
 
+	if topQuestTitle then
+		topQuestTitle.Text = string.format("БОСС ЕНОТ • КВЕСТ %d/%d (+%d)", questIndex, #Config.QUESTS, q.RewardCoins)
+		topQuestDesc.Text = q.Title .. ": " .. q.Description
+		topQuestBarFill.Size = UDim2.fromScale(ratio, 1)
+		topQuestProgLbl.Text = string.format("%d / %d", math.min(questProgress, q.Target), q.Target)
+	end
+
 	if not questActive then
 		questBarFill.BackgroundColor3 = Color3.fromRGB(122, 130, 162)
 		questActionBtn.Text = "Взять квест"
@@ -1079,6 +1179,12 @@ local function refreshQuestUI()
 		questActionStroke.Color = Color3.fromRGB(246, 206, 78)
 		questMiniTracker.Text = string.format("Енот: доступен квест %d/10", questIndex)
 		questBtnStroke.Color = Color3.fromRGB(224, 178, 56)
+		if topQuestQuickBtn then
+			topQuestBarFill.BackgroundColor3 = Color3.fromRGB(122, 130, 162)
+			topQuestQuickBtn.Text = "Взять"
+			topQuestQuickBtn.BackgroundColor3 = Color3.fromRGB(132, 74, 214)
+			topRaccoonStroke.Color = Color3.fromRGB(178, 96, 242)
+		end
 	elseif questProgress >= q.Target then
 		questBarFill.BackgroundColor3 = Color3.fromRGB(98, 224, 148)
 		questActionBtn.Text = if questIndex == #Config.QUESTS then "Забрать ЛУК и награду!" else "Забрать награду!"
@@ -1086,6 +1192,12 @@ local function refreshQuestUI()
 		questActionStroke.Color = Color3.fromRGB(124, 244, 168)
 		questMiniTracker.Text = string.format("Енот: квест %d ГОТОВ! Забери!", questIndex)
 		questBtnStroke.Color = Color3.fromRGB(115, 242, 162)
+		if topQuestQuickBtn then
+			topQuestBarFill.BackgroundColor3 = Color3.fromRGB(98, 224, 148)
+			topQuestQuickBtn.Text = "Забрать!"
+			topQuestQuickBtn.BackgroundColor3 = Color3.fromRGB(36, 128, 76)
+			topRaccoonStroke.Color = Color3.fromRGB(115, 242, 162)
+		end
 	else
 		questBarFill.BackgroundColor3 = Color3.fromRGB(236, 186, 52)
 		questActionBtn.Text = string.format("В процессе (%d / %d)", questProgress, q.Target)
@@ -1093,6 +1205,12 @@ local function refreshQuestUI()
 		questActionStroke.Color = Color3.fromRGB(112, 118, 152)
 		questMiniTracker.Text = string.format("Квест %d: %d/%d (%s)", questIndex, questProgress, q.Target, q.Title)
 		questBtnStroke.Color = Color3.fromRGB(224, 178, 56)
+		if topQuestQuickBtn then
+			topQuestBarFill.BackgroundColor3 = Color3.fromRGB(236, 186, 52)
+			topQuestQuickBtn.Text = "Квест"
+			topQuestQuickBtn.BackgroundColor3 = Color3.fromRGB(44, 42, 68)
+			topRaccoonStroke.Color = Color3.fromRGB(236, 186, 56)
+		end
 	end
 end
 
@@ -1168,39 +1286,137 @@ local function refreshShopUI()
 	refreshQuestUI()
 end
 
--- === ВЕРХНИЙ ЦЕНТР: УРОВЕНЬ, КОМБО, ПОЛОСКА TRIAL / BOSS ===
+-- === ВЕРХНИЙ ЦЕНТР: 2D БОСС ЕНОТ С КВЕСТАМИ НАВЕРХУ + УРОВЕНЬ + КОМБО + TRIAL ===
 local centerTop = Instance.new("Frame")
 centerTop.Name = "CenterTop"
-centerTop.Size = UDim2.fromOffset(300, 110)
-centerTop.Position = UDim2.new(0.5, -150, 0, 10)
+centerTop.Size = UDim2.fromOffset(440, 150)
+centerTop.Position = UDim2.new(0.5, -220, 0, 8)
 centerTop.BackgroundTransparency = 1
 centerTop.Parent = screenGui
 
+-- Верхняя 2D-панель квеста Босса Енота (всегда видна наверху!)
+local topRaccoonBar = Instance.new("TextButton")
+topRaccoonBar.Name = "TopRaccoonQuestBar"
+topRaccoonBar.Size = UDim2.fromOffset(436, 68)
+topRaccoonBar.Position = UDim2.fromOffset(2, 0)
+topRaccoonBar.BackgroundColor3 = Color3.fromRGB(22, 18, 34)
+topRaccoonBar.BackgroundTransparency = 0.08
+topRaccoonBar.AutoButtonColor = false
+topRaccoonBar.Text = ""
+topRaccoonBar.Parent = centerTop
+addCorner(topRaccoonBar, 14)
+topRaccoonStroke = addStroke(topRaccoonBar, Color3.fromRGB(178, 96, 242), 2)
+
+-- 2D-портрет Босса Енота в фиолетовой куртке слева в верхней панели
+createRaccoonPortrait(topRaccoonBar, UDim2.fromOffset(54, 54), UDim2.fromOffset(8, 7), 3)
+
+topQuestTitle = Instance.new("TextLabel")
+topQuestTitle.Size = UDim2.new(1, -172, 0, 18)
+topQuestTitle.Position = UDim2.fromOffset(70, 6)
+topQuestTitle.BackgroundTransparency = 1
+topQuestTitle.Font = Enum.Font.GothamBlack
+topQuestTitle.TextSize = 12
+topQuestTitle.TextXAlignment = Enum.TextXAlignment.Left
+topQuestTitle.TextColor3 = Color3.fromRGB(246, 208, 92)
+topQuestTitle.Text = "БОСС ЕНОТ • КВЕСТ 1/10"
+topQuestTitle.Parent = topRaccoonBar
+
+topQuestDesc = Instance.new("TextLabel")
+topQuestDesc.Size = UDim2.new(1, -172, 0, 16)
+topQuestDesc.Position = UDim2.fromOffset(70, 24)
+topQuestDesc.BackgroundTransparency = 1
+topQuestDesc.Font = Enum.Font.GothamBold
+topQuestDesc.TextSize = 11
+topQuestDesc.TextXAlignment = Enum.TextXAlignment.Left
+topQuestDesc.TextColor3 = Color3.fromRGB(224, 230, 248)
+topQuestDesc.Text = "Идеальный глаз: 5 Bullseye"
+topQuestDesc.Parent = topRaccoonBar
+
+local topQuestBarBg = Instance.new("Frame")
+topQuestBarBg.Size = UDim2.new(1, -176, 0, 12)
+topQuestBarBg.Position = UDim2.fromOffset(70, 46)
+topQuestBarBg.BackgroundColor3 = Color3.fromRGB(36, 32, 54)
+topQuestBarBg.BorderSizePixel = 0
+topQuestBarBg.Parent = topRaccoonBar
+addCorner(topQuestBarBg, 6)
+
+topQuestBarFill = Instance.new("Frame")
+topQuestBarFill.Size = UDim2.fromScale(0, 1)
+topQuestBarFill.BackgroundColor3 = Color3.fromRGB(236, 186, 52)
+topQuestBarFill.BorderSizePixel = 0
+topQuestBarFill.Parent = topQuestBarBg
+addCorner(topQuestBarFill, 6)
+
+topQuestProgLbl = Instance.new("TextLabel")
+topQuestProgLbl.Size = UDim2.fromScale(1, 1)
+topQuestProgLbl.BackgroundTransparency = 1
+topQuestProgLbl.Font = Enum.Font.GothamBlack
+topQuestProgLbl.TextSize = 9
+topQuestProgLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+topQuestProgLbl.Text = "0 / 5"
+topQuestProgLbl.Parent = topQuestBarBg
+
+topQuestQuickBtn = Instance.new("TextButton")
+topQuestQuickBtn.Size = UDim2.fromOffset(88, 36)
+topQuestQuickBtn.Position = UDim2.new(1, -96, 0.5, -18)
+topQuestQuickBtn.BackgroundColor3 = Color3.fromRGB(132, 74, 214)
+topQuestQuickBtn.Font = Enum.Font.GothamBlack
+topQuestQuickBtn.TextSize = 12
+topQuestQuickBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+topQuestQuickBtn.Text = "Взять"
+topQuestQuickBtn.Parent = topRaccoonBar
+addCorner(topQuestQuickBtn, 10)
+addStroke(topQuestQuickBtn, Color3.fromRGB(236, 198, 92), 1.4)
+
+topRaccoonBar.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	setQuestOpen(true)
+end)
+
+topQuestQuickBtn.Activated:Connect(function()
+	SoundManager.Play("UiClick")
+	if questIndex > #Config.QUESTS then
+		setInvOpen(true)
+		return
+	end
+	local q = Config.QUESTS[questIndex]
+	if not q then
+		return
+	end
+	if not questActive then
+		questActionRemote:FireServer("Accept")
+	elseif questProgress >= q.Target then
+		questActionRemote:FireServer("Claim")
+	else
+		setQuestOpen(true)
+	end
+end)
+
 local levelPill = Instance.new("Frame")
-levelPill.Size = UDim2.fromOffset(170, 32)
-levelPill.Position = UDim2.new(0.5, -85, 0, 2)
+levelPill.Size = UDim2.fromOffset(156, 26)
+levelPill.Position = UDim2.new(0.5, -78, 0, 74)
 levelPill.BackgroundColor3 = Color3.fromRGB(20, 20, 32)
 levelPill.BackgroundTransparency = 0.14
 levelPill.Parent = centerTop
-addCorner(levelPill, 10)
-addStroke(levelPill, Color3.fromRGB(142, 108, 224), 1.6)
+addCorner(levelPill, 8)
+addStroke(levelPill, Color3.fromRGB(142, 108, 224), 1.4)
 
 local levelLabel = Instance.new("TextLabel")
 levelLabel.Size = UDim2.fromScale(1, 1)
 levelLabel.BackgroundTransparency = 1
 levelLabel.Font = Enum.Font.GothamBlack
-levelLabel.TextSize = 15
+levelLabel.TextSize = 13
 levelLabel.TextColor3 = Color3.fromRGB(235, 240, 252)
 levelLabel.Text = "УРОВЕНЬ 1"
 levelLabel.Parent = levelPill
 
 local comboLabel = Instance.new("TextLabel")
 comboLabel.Name = "ComboLabel"
-comboLabel.Size = UDim2.fromOffset(220, 34)
-comboLabel.Position = UDim2.new(0.5, -110, 0, 38)
+comboLabel.Size = UDim2.fromOffset(220, 32)
+comboLabel.Position = UDim2.new(0.5, -110, 0, 104)
 comboLabel.BackgroundTransparency = 1
 comboLabel.Font = Enum.Font.GothamBlack
-comboLabel.TextSize = 24
+comboLabel.TextSize = 22
 comboLabel.TextColor3 = Color3.fromRGB(246, 204, 66)
 comboLabel.TextStrokeColor3 = Color3.fromRGB(24, 16, 36)
 comboLabel.TextStrokeTransparency = 0.12
@@ -1213,8 +1429,8 @@ comboScale.Parent = comboLabel
 
 local trialHud = Instance.new("Frame")
 trialHud.Name = "TrialHUD"
-trialHud.Size = UDim2.fromOffset(286, 56)
-trialHud.Position = UDim2.new(0.5, -143, 0, 38)
+trialHud.Size = UDim2.fromOffset(286, 52)
+trialHud.Position = UDim2.new(0.5, -143, 0, 104)
 trialHud.BackgroundColor3 = Color3.fromRGB(20, 18, 34)
 trialHud.BackgroundTransparency = 0.12
 trialHud.Visible = false
