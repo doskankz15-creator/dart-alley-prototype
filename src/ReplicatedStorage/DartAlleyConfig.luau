@@ -253,6 +253,8 @@ DartAlleyConfig.DART_TYPES = {
 } :: { [DartTypeId]: DartTypeSpec }
 
 -- 10 квестов от Босса Енота (после 10-го: «Ты достоин чего-то лучшего!» -> Лук в инвентарь)
+-- Вставь сюда rbxassetid://... после импорта assets/boss_raccoon_2d.jpg в Asset Manager (иначе рисуется 2D-портрет Енота в фиолетовой куртке)
+DartAlleyConfig.BOSS_RACCOON_IMAGE_ID = ""
 DartAlleyConfig.RACCOON_FINAL_QUOTE = "Ты достоин чего-то лучшего! Держи мой легендарный Лук — он уже в твоём инвентаре!"
 DartAlleyConfig.QUESTS = {
 	{
